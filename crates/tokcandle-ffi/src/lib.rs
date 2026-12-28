@@ -1,0 +1,268 @@
+//! C ABI exports for `tokcandle-core` (TCS-1 v1.1.0).
+//! Used by C11, C++20, Python (ctypes), Go (cgo), and Julia (ccall).
+
+use core::slice;
+use tokcandle_core::{
+    aggregate_candles_monoid, bsq_roundtrip, competitor_roundtrip, convert_chart, decode_stream,
+    default_strategy_grid, encode_stream, evaluate_fidelity, forecast_mc, ledoit_wolf_cov,
+    run_backtest_sweep, run_backtest_sweep_parallel, Candle, ChartType, CompetitorKind, KToken64,
+    Tier, SIGMA_INIT,
+};
+
+#[inline]
+unsafe fn read_ohlcv6(ptr: *const f64, n: usize) -> Vec<Candle> {
+    let raw = slice::from_raw_parts(ptr, n * 6);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let base = i * 6;
+        out.push(Candle::with_meta(
+            raw[base], raw[base + 1], raw[base + 2], raw[base + 3], raw[base + 4], raw[base + 5],
+            60.0, 0.0,
+        ));
+    }
+    out
+}
+
+#[inline]
+unsafe fn write_ohlcv6(candles: &[Candle], out_ptr: *mut f64) {
+    let out = slice::from_raw_parts_mut(out_ptr, candles.len() * 6);
+    for (i, c) in candles.iter().enumerate() {
+        let base = i * 6;
+        out[base] = c.open;
+        out[base + 1] = c.high;
+        out[base + 2] = c.low;
+        out[base + 3] = c.close;
+        out[base + 4] = c.volume;
+        out[base + 5] = c.amount;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn tcs_version() -> *const u8 {
+    concat!("1.1.0\0").as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn tcs_version_code() -> u32 {
+    (1u32 << 16) | (1u32 << 8)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tcs_encode_ohlcv(
+    in_ohlcv: *const f64, n: usize, anchor_sigma: f64, dt_ref: f64,
+    out_tokens: *mut u64, out_anchor: *mut f64,
+) -> i32 {
+    if in_ohlcv.is_null() || out_tokens.is_null() { return -1; }
+    if n == 0 { return 0; }
+    let sigma = if anchor_sigma > 0.0 { anchor_sigma } else { SIGMA_INIT };
+    let candles = read_ohlcv6(in_ohlcv, n);
+    let enc = encode_stream(&candles, sigma, dt_ref, 0, false);
+    let dst = slice::from_raw_parts_mut(out_tokens, n);
+    for (i, t) in enc.tokens.iter().enumerate() { dst[i] = t.0; }
+    if !out_anchor.is_null() {
+        let a = slice::from_raw_parts_mut(out_anchor, 3);
+        a[0] = enc.anchor_close;
+        a[1] = enc.anchor_sigma;
+        a[2] = enc.anchor_volume;
+    }
+    n as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tcs_decode_ohlcv(
+    in_tokens: *const u64, n: usize, anchor_close: f64, anchor_sigma: f64, anchor_volume: f64,
+    dt_ref: f64, tier: u8, out_ohlcv: *mut f64,
+) -> i32 {
+    if in_tokens.is_null() || out_ohlcv.is_null() { return -1; }
+    if n == 0 { return 0; }
+    let raw = slice::from_raw_parts(in_tokens, n);
+    let tokens: Vec<KToken64> = raw.iter().map(|&v| KToken64(v)).collect();
+    let candles = decode_stream(&tokens, anchor_close, anchor_sigma, anchor_volume, dt_ref, Tier::from_u8(tier), &[]);
+    write_ohlcv6(&candles, out_ohlcv);
+    n as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tcs_extract_tiers(
+    in_tokens: *const u64, n: usize, out_t0: *mut u16, out_t1: *mut u32, out_t2: *mut u32,
+) -> i32 {
+    if in_tokens.is_null() { return -1; }
+    let raw = slice::from_raw_parts(in_tokens, n);
+    for (i, &v) in raw.iter().enumerate() {
+        let tok = KToken64(v);
+        if !out_t0.is_null() { *out_t0.add(i) = tok.t0(); }
+        if !out_t1.is_null() { *out_t1.add(i) = tok.t1(); }
+        if !out_t2.is_null() { *out_t2.add(i) = tok.t2(); }
+    }
+    n as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tcs_convert_chart(
+    in_ohlcv: *const f64, n: usize, chart_type: u8, param: f64,
+    out_ohlcv: *mut f64, out_cap: usize,
+) -> i32 {
+    if in_ohlcv.is_null() || out_ohlcv.is_null() || n == 0 { return -1; }
+    let candles = read_ohlcv6(in_ohlcv, n);
+    let converted = convert_chart(&candles, ChartType::from_u8(chart_type), param);
+    let copy_n = converted.len().min(out_cap);
+    write_ohlcv6(&converted[..copy_n], out_ohlcv);
+    converted.len() as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tcs_aggregate_monoid(
+    in_ohlcv: *const f64, n: usize, factor: usize, out_ohlcv: *mut f64, out_cap: usize,
+) -> i32 {
+    if in_ohlcv.is_null() || out_ohlcv.is_null() || n == 0 || factor == 0 { return -1; }
+    let candles = read_ohlcv6(in_ohlcv, n);
+    let agg = aggregate_candles_monoid(&candles, factor);
+    let copy_n = agg.len().min(out_cap);
+    write_ohlcv6(&agg[..copy_n], out_ohlcv);
+    agg.len() as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tcs_backtest_sweep(
+    in_ohlcv: *const f64, n: usize, num_strats: usize, cost_bps: f64,
+    bars_per_year: f64, out_metrics: *mut f64,
+) -> i32 {
+    if in_ohlcv.is_null() || out_metrics.is_null() || n < 2 || num_strats == 0 { return -1; }
+    let candles = read_ohlcv6(in_ohlcv, n);
+    let grid = default_strategy_grid(num_strats, cost_bps);
+    let res = run_backtest_sweep(&candles, &grid, bars_per_year);
+    let out = slice::from_raw_parts_mut(out_metrics, num_strats * 9);
+    for (i, m) in res.iter().enumerate() {
+        let b = i * 9;
+        out[b] = m.total_return; out[b + 1] = m.cagr; out[b + 2] = m.sharpe;
+        out[b + 3] = m.sortino; out[b + 4] = m.calmar; out[b + 5] = m.max_drawdown;
+        out[b + 6] = m.win_rate; out[b + 7] = m.turnover; out[b + 8] = m.final_equity;
+    }
+    num_strats as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tcs_backtest_sweep_parallel(
+    in_ohlcv: *const f64, n: usize, num_strats: usize, cost_bps: f64,
+    bars_per_year: f64, num_threads: usize, out_metrics: *mut f64,
+) -> i32 {
+    if in_ohlcv.is_null() || out_metrics.is_null() || n < 2 || num_strats == 0 { return -1; }
+    let candles = read_ohlcv6(in_ohlcv, n);
+    let grid = default_strategy_grid(num_strats, cost_bps);
+    let res = run_backtest_sweep_parallel(&candles, &grid, bars_per_year, num_threads);
+    let out = slice::from_raw_parts_mut(out_metrics, num_strats * 9);
+    for (i, m) in res.iter().enumerate() {
+        let b = i * 9;
+        out[b] = m.total_return; out[b + 1] = m.cagr; out[b + 2] = m.sharpe;
+        out[b + 3] = m.sortino; out[b + 4] = m.calmar; out[b + 5] = m.max_drawdown;
+        out[b + 6] = m.win_rate; out[b + 7] = m.turnover; out[b + 8] = m.final_equity;
+    }
+    num_strats as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tcs_forecast_mc(
+    in_ohlcv: *const f64, n: usize, horizon: usize, num_paths: usize,
+    dt_ref: f64, seed: u64, out_fc: *mut f64,
+) -> i32 {
+    if in_ohlcv.is_null() || out_fc.is_null() || n == 0 || horizon == 0 { return -1; }
+    let candles = read_ohlcv6(in_ohlcv, n);
+    let fc = forecast_mc(&candles, horizon, num_paths, dt_ref, seed);
+    let out = slice::from_raw_parts_mut(out_fc, horizon * 7);
+    out[0..horizon].copy_from_slice(&fc.median);
+    out[horizon..2 * horizon].copy_from_slice(&fc.p10);
+    out[2 * horizon..3 * horizon].copy_from_slice(&fc.p25);
+    out[3 * horizon..4 * horizon].copy_from_slice(&fc.p75);
+    out[4 * horizon..5 * horizon].copy_from_slice(&fc.p90);
+    out[5 * horizon..6 * horizon].copy_from_slice(&fc.pred_volatility);
+    out[6 * horizon..7 * horizon].copy_from_slice(&fc.prob_up);
+    horizon as i32
+}
+
+/// Extended HAR-RV + CTW forecast writing `9 * horizon + 3` f64:
+/// `[median, p05, p10, p25, p75, p90, p95, pred_vol, prob_up, var95_pct, cvar95_pct, har_r2]`.
+#[no_mangle]
+pub unsafe extern "C" fn tcs_forecast_mc_v2(
+    in_ohlcv: *const f64, n: usize, horizon: usize, num_paths: usize,
+    dt_ref: f64, seed: u64, out_fc: *mut f64,
+) -> i32 {
+    if in_ohlcv.is_null() || out_fc.is_null() || n == 0 || horizon == 0 { return -1; }
+    let candles = read_ohlcv6(in_ohlcv, n);
+    let fc = forecast_mc(&candles, horizon, num_paths, dt_ref, seed);
+    let out = slice::from_raw_parts_mut(out_fc, horizon * 9 + 3);
+    out[0..horizon].copy_from_slice(&fc.median);
+    out[horizon..2 * horizon].copy_from_slice(&fc.p05);
+    out[2 * horizon..3 * horizon].copy_from_slice(&fc.p10);
+    out[3 * horizon..4 * horizon].copy_from_slice(&fc.p25);
+    out[4 * horizon..5 * horizon].copy_from_slice(&fc.p75);
+    out[5 * horizon..6 * horizon].copy_from_slice(&fc.p90);
+    out[6 * horizon..7 * horizon].copy_from_slice(&fc.p95);
+    out[7 * horizon..8 * horizon].copy_from_slice(&fc.pred_volatility);
+    out[8 * horizon..9 * horizon].copy_from_slice(&fc.prob_up);
+    out[9 * horizon] = fc.var95_pct;
+    out[9 * horizon + 1] = fc.cvar95_pct;
+    out[9 * horizon + 2] = fc.har_r2;
+    horizon as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tcs_evaluate_fidelity(
+    ref_ohlcv: *const f64, rec_ohlcv: *const f64, n: usize, out_report: *mut f64,
+) -> i32 {
+    if ref_ohlcv.is_null() || rec_ohlcv.is_null() || out_report.is_null() || n == 0 { return -1; }
+    let r = read_ohlcv6(ref_ohlcv, n);
+    let h = read_ohlcv6(rec_ohlcv, n);
+    let rep = evaluate_fidelity(&r, &h);
+    let out = slice::from_raw_parts_mut(out_report, 8);
+    out[0] = rep.rmse_bps; out[1] = rep.mae_bps; out[2] = rep.mse_bps2;
+    out[3] = rep.p999_err_bps; out[4] = rep.max_err_bps; out[5] = rep.gk_vol_err_pct;
+    out[6] = rep.rs_vol_err_pct; out[7] = rep.arbitrage_violation_rate;
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tcs_bsq_roundtrip(
+    in_ohlcv: *const f64, n: usize, window: usize, out_ohlcv: *mut f64,
+) -> i32 {
+    if in_ohlcv.is_null() || out_ohlcv.is_null() || n == 0 { return -1; }
+    let candles = read_ohlcv6(in_ohlcv, n);
+    let (rec, _) = bsq_roundtrip(&candles, window);
+    write_ohlcv6(&rec, out_ohlcv);
+    n as i32
+}
+
+/// Dispatch any competitor baseline (`0=BSQ20, 1=ChronosBin4096, 2=FSQ1000, 3=PatchRevIN8`).
+#[no_mangle]
+pub unsafe extern "C" fn tcs_competitor_roundtrip(
+    in_ohlcv: *const f64, n: usize, kind: u8, window: usize, out_ohlcv: *mut f64,
+) -> i32 {
+    if in_ohlcv.is_null() || out_ohlcv.is_null() || n == 0 { return -1; }
+    let candles = read_ohlcv6(in_ohlcv, n);
+    let rec = competitor_roundtrip(&candles, CompetitorKind::from_u8(kind), window);
+    write_ohlcv6(&rec, out_ohlcv);
+    n as i32
+}
+
+/// Compute Ledoit–Wolf shrunk correlation matrix for `num_assets` × `num_bars` panel.
+/// Input `panel_ohlcv` laid out as `[num_assets][num_bars][6]`.
+/// Writes `num_assets * num_assets` correlations into `out_corr`, `num_assets` vols into `out_vols`.
+#[no_mangle]
+pub unsafe extern "C" fn tcs_panel3d_cov(
+    panel_ohlcv: *const f64, num_assets: usize, num_bars: usize,
+    out_corr: *mut f64, out_vols: *mut f64,
+) -> f64 {
+    if panel_ohlcv.is_null() || num_assets == 0 || num_bars == 0 { return -1.0; }
+    let mut assets = Vec::with_capacity(num_assets);
+    for a in 0..num_assets {
+        let ptr = panel_ohlcv.add(a * num_bars * 6);
+        assets.push(read_ohlcv6(ptr, num_bars));
+    }
+    let summary = ledoit_wolf_cov(&assets);
+    if !out_corr.is_null() {
+        slice::from_raw_parts_mut(out_corr, num_assets * num_assets).copy_from_slice(&summary.corr);
+    }
+    if !out_vols.is_null() {
+        slice::from_raw_parts_mut(out_vols, num_assets).copy_from_slice(&summary.vols);
+    }
+    summary.shrinkage_intensity
+}

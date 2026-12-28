@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "candela": {
+      "command": "node",
+      "args": ["/path/to/candela/mcp/server.mjs"]
+    }
+  }
+}

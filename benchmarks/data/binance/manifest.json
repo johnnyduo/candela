@@ -1,0 +1,64 @@
+{
+  "source": "https://data-api.binance.vision/api/v3/klines",
+  "fetched_at_utc": "2026-12-28T12:24:51.158Z",
+  "aligned_1m_start_utc": "2026-12-25T01:00:00.000Z",
+  "aligned_1m_end_utc": "2026-12-28T12:15:00.000Z",
+  "datasets": {
+    "btcusdt_1m": {
+      "file": "btcusdt_1m.csv",
+      "bars": 4995,
+      "start_utc": "2026-12-25T01:00:00.000Z",
+      "end_utc": "2026-12-28T12:14:00.000Z",
+      "sha256": "bd4ac9d5c0ed7344853043266014ee59716976ea9f58077cb889b8aeeda6b7a0"
+    },
+    "btcusdt_5m": {
+      "file": "btcusdt_5m.csv",
+      "bars": 999,
+      "start_utc": "2026-12-25T01:00:00.000Z",
+      "end_utc": "2026-12-28T12:10:00.000Z",
+      "sha256": "fdb5da81fc4bbe32148db82bed4537fe2494b9bd62576ed2215b1235081c5072"
+    },
+    "btcusdt_15m": {
+      "file": "btcusdt_15m.csv",
+      "bars": 333,
+      "start_utc": "2026-12-25T01:00:00.000Z",
+      "end_utc": "2026-12-28T12:00:00.000Z",
+      "sha256": "ae5746ce6750cf9cc8a83c71fbb11e7a1e03c58c708dac6e9076f244a63b593c"
+    },
+    "btcusdt_1h": {
+      "file": "btcusdt_1h.csv",
+      "bars": 1000,
+      "start_utc": "2026-11-16T20:00:00.000Z",
+      "end_utc": "2026-12-28T11:00:00.000Z",
+      "sha256": "94307eaba65fcaadd2afbfa10c1e8a8053a4b431000047b042f2dc5dcf4ce5e3"
+    },
+    "btcusdt_1d": {
+      "file": "btcusdt_1d.csv",
+      "bars": 1000,
+      "start_utc": "2024-04-02T00:00:00.000Z",
+      "end_utc": "2026-12-27T00:00:00.000Z",
+      "sha256": "ad81702b64c7bbd0ff53b71172d51e74a13e13922a28b4c4cf12be95e5f61841"
+    },
+    "ethusdt_1m": {
+      "file": "ethusdt_1m.csv",
+      "bars": 2000,
+      "start_utc": "2026-12-27T02:55:00.000Z",
+      "end_utc": "2026-12-28T12:14:00.000Z",
+      "sha256": "409439bb8d97e8ccc43ee7ecba55668f29b41747a83394d8bd3abab9281b0dd3"
+    },
+    "solusdt_1m": {
+      "file": "solusdt_1m.csv",
+      "bars": 2000,
+      "start_utc": "2026-12-27T02:55:00.000Z",
+      "end_utc": "2026-12-28T12:14:00.000Z",
+      "sha256": "7966693b9c90100b48df79c505322ef92c579d92ce56114856d104e5f5ffd542"
+    },
+    "bnbusdt_1m": {
+      "file": "bnbusdt_1m.csv",
+      "bars": 2000,
+      "start_utc": "2026-12-27T02:55:00.000Z",
+      "end_utc": "2026-12-28T12:14:00.000Z",
+      "sha256": "9279e3d30eac66419510ecf21423b71a980e0fdb5eba97ae70e212a18a230785"
+    }
+  }
+}

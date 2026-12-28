@@ -1,0 +1,13 @@
+[package]
+name = "tokcandle-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C ABI shared and static library for TCS-1 (tokcandle-core)."
+
+[lib]
+name = "tokcandle_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+tokcandle-core = { path = "../tokcandle-core" }

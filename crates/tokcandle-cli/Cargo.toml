@@ -1,0 +1,13 @@
+[package]
+name = "tokcandle-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone CLI and benchmark harness for TCS-1 (tokcandle-core)."
+
+[[bin]]
+name = "tokcandle"
+path = "src/main.rs"
+
+[dependencies]
+tokcandle-core = { path = "../tokcandle-core" }

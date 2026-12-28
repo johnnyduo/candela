@@ -1,0 +1,118 @@
+{
+  "endpoint": "wss://data-stream.binance.vision/stream?streams=btcusdt@kline_1m/ethusdt@kline_1m/solusdt@kline_1m/bnbusdt@kline_1m",
+  "started_at_utc": "2026-12-28T12:24:48.648Z",
+  "ended_at_utc": "2026-12-28T12:25:00.678Z",
+  "duration_secs": 12,
+  "total_live_frames": 20,
+  "frames_per_symbol": {
+    "BTCUSDT": 5,
+    "BNBUSDT": 6,
+    "ETHUSDT": 5,
+    "SOLUSDT": 4
+  },
+  "arbitrage_violations": 0,
+  "arbitrage_violation_pct": 0,
+  "mean_frame_rmse_bps": 0.0715,
+  "max_frame_rmse_bps": 0.1101,
+  "latency_us": {
+    "p50": 42.63,
+    "p95": 87.42,
+    "p99": 680.92,
+    "max": 680.92
+  },
+  "wasm_vs_native_cli_stream_parity": true,
+  "btc_live_frames_verified": 5,
+  "cli_decoded_bars": 5,
+  "sample_live_tokens": [
+    {
+      "symbol": "BTCUSDT",
+      "event_utc": "2026-12-28T12:24:50.030Z",
+      "raw_ohlc": [
+        48182.86,
+        48200,
+        48163.01,
+        48168.26
+      ],
+      "volume": 3.59165,
+      "ofi": -0.5442,
+      "token_hex": "0x44110001b0e20244",
+      "rmse_bps": 0.0894,
+      "latency_us": 680.92
+    },
+    {
+      "symbol": "BNBUSDT",
+      "event_utc": "2026-12-28T12:24:50.138Z",
+      "raw_ohlc": [
+        455.5,
+        455.6,
+        455.1,
+        455.3
+      ],
+      "volume": 26.88,
+      "ofi": -0.608,
+      "token_hex": "0x44110001705b0244",
+      "rmse_bps": 0.0828,
+      "latency_us": 62
+    },
+    {
+      "symbol": "BTCUSDT",
+      "event_utc": "2026-12-28T12:24:52.023Z",
+      "raw_ohlc": [
+        48182.86,
+        48200,
+        48163.01,
+        48167.89
+      ],
+      "volume": 4.35906,
+      "ofi": -0.6198,
+      "token_hex": "0x44110001b0e20544",
+      "rmse_bps": 0.0944,
+      "latency_us": 68.5
+    },
+    {
+      "symbol": "ETHUSDT",
+      "event_utc": "2026-12-28T12:24:52.023Z",
+      "raw_ohlc": [
+        1532.74,
+        1533.31,
+        1532.16,
+        1532.2
+      ],
+      "volume": 41.2366,
+      "ofi": -0.7626,
+      "token_hex": "0x44110003f0e10b44",
+      "rmse_bps": 0.0556,
+      "latency_us": 30.21
+    },
+    {
+      "symbol": "BNBUSDT",
+      "event_utc": "2026-12-28T12:24:52.116Z",
+      "raw_ohlc": [
+        455.5,
+        455.6,
+        455.1,
+        455.4
+      ],
+      "volume": 27.495,
+      "ofi": -0.5785,
+      "token_hex": "0x44100011b05a0344",
+      "rmse_bps": 0.1101,
+      "latency_us": 32.08
+    },
+    {
+      "symbol": "BTCUSDT",
+      "event_utc": "2026-12-28T12:24:54.067Z",
+      "raw_ohlc": [
+        48182.86,
+        48200,
+        48163.01,
+        48170.22
+      ],
+      "volume": 4.47251,
+      "ofi": -0.5875,
+      "token_hex": "0x4411000180e60544",
+      "rmse_bps": 0.0983,
+      "latency_us": 43.83
+    }
+  ]
+}

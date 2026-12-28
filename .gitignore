@@ -1,0 +1,45 @@
+# Build & runtime outputs
+target/
+node_modules/
+dist/
+_site/
+*.pyc
+__pycache__/
+.pytest_cache/
+*.egg-info/
+*.kbin
+scratch/
+tmp/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Secrets & local agent lockfiles
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+.agents/
+skills-lock.json
+
+# Local academic paper & TeX drafts (not part of the public tool repo)
+paper/
+manuscript/
+drafts/
+benchmarks/generate_paper_artifacts.py
+*.tex
+*.bib
+*.pdf
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.fls
+*.fdb_latexmk
+*.synctex.gz

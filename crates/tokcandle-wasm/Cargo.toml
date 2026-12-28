@@ -1,0 +1,13 @@
+[package]
+name = "tokcandle-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dependency WebAssembly build of the TCS-1 financial chart tokenization engine."
+
+[lib]
+name = "tokcandle_wasm"
+crate-type = ["cdylib"]
+
+[dependencies]
+tokcandle-core = { path = "../tokcandle-core" }
