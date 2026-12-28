@@ -79,8 +79,6 @@ Learned vector-quantized tokenizers and general time-series foundation models tr
 - **Cross-language reproducibility** across Rust, C11, C++20, Go, Python, TypeScript/JS (WASM), and Julia, plus an optional IEEE-754 XOR sidecar for `0.0000 bps` archival replay.
 - **Built-in tooling:** 5 open-source charting library adapters, a zero-weight HAR-RV + Context-Tree Weighting (CTW) forecaster, a multi-threaded matrix backtester, an interactive 1D–4D Web Studio with opt-in Binance Live WSS, an `npx` Agent Skill, and a zero-dependency MCP JSON-RPC 2.0 server.
 
-> **Scope note (vs. Google TimesFM, Moirai, Chronos, FinCast):** Candela (**TCS-1**) is a weightless discrete tokenization standard. TimesFM and Moirai are 14M–500M-parameter continuous-patch Transformers trained to forecast future values; we do not evaluate their checkpoints or claim to beat trained neural models at price forecasting. All competing rows below test closed-form discretization proxies on representation fidelity, tail retention, arbitrage safety, and backtest invariance, one layer below any forecaster.
-
 ---
 
 ## At-a-Glance Verified Results
@@ -123,6 +121,8 @@ Learned vector-quantized tokenizers and general time-series foundation models tr
 ## Real Binance Exchange & Live WebSocket Benchmark
 
 Apples-to-apples evaluation against SHA-256-locked public spot klines from `data-api.binance.vision` ([manifest.json](benchmarks/data/binance/manifest.json)). Every row preserves exchange quote volume and real taker-buy order-flow imbalance (`ofi = clamp(2 * taker_buy_vol / total_vol - 1, -1, 1)`). Backtest metrics evaluate 500 strategies at `2 bps` cost.
+
+*Note: Competing rows evaluate closed-form discretization proxies (not pretrained neural checkpoints) to isolate quantization fidelity, tail retention, arbitrage safety, and backtest invariance.*
 
 ### 1. Multi-Year Daily (`BTCUSDT 1d`, 1,000 real bars, Apr 2024 – Dec 2026)
 

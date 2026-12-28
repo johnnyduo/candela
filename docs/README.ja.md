@@ -6,8 +6,6 @@
 
 正規対数座標、±60σ まで対応する `asinh` 圧伸、3 段階プレフィックス（`T0` 12b | `T1` 20b | `T2` 32b）、および閉ループ状態更新により、全階層で裁定違反 `0.00%` とプラットフォーム間のビット一致を保証します。5 種類の OSS チャート出力（Lightweight Charts、Apache ECharts、Plotly.js、uPlot、Highcharts Stock）、HAR-RV + CTW 予測、並列行列バックテスト、AI Agent Skill、依存ゼロの MCP サーバーを同梱しています。
 
-> **適用範囲:** TCS-1 は重みゼロの離散トークン化標準であり、Google TimesFM や Moirai のような学習済み予測モデルではありません。以下の比較行は閉形式の離散化プロキシを対象に、幾何整合性・テール保持・バックテスト再現性を検証した結果です。
-
 ## AI Agent Skill としてインストール（Claude / Gemini / OpenAI Codex / Cursor 等）
 
 ```sh
@@ -17,6 +15,8 @@ npx skills add johnnyduo/candela
 Skill 定義：[skills/candela/SKILL.md](../skills/candela/SKILL.md)
 
 ## 実測値（`benchmarks/results.json`, 各レジーム N = 10,000）
+
+*注: 比較行は学習済みニューラルモデルではなく閉形式の離散化プロキシを用い、量子化精度・テール保持・無裁定性・バックテスト整合性を評価しています。*
 
 - **裁定違反率:** TCS-1 **0.00%**（比較: BSQ-20b プロキシ **52.11% – 62.50%**、FSQ `[8,5,5,5]` プロキシ **53.41% – 73.68%**）
 - **Heston–Merton RMSE:** `T2` **0.299 bps**（`T0+T1` 32b: **4.74 bps**）vs. BSQ プロキシ **119.96 bps**（MSE **160,858×** 低下）

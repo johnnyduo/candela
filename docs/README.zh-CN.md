@@ -6,8 +6,6 @@
 
 标准不依赖训练后的编码器权重：通过规范对数流形、`asinh` 压缩（覆盖 ±60σ 极端波动）、格雷码分层前缀（`T0` 12b | `T1` 20b | `T2` 32b）及闭环因果状态更新，在任意平台保证 `0.00%` 套利违规与位级一致。项目同时提供 5 种开源图表库适配器（Lightweight Charts、Apache ECharts、Plotly.js、uPlot、Highcharts Stock）、HAR-RV + CTW 零权重波动率预测、多线程矩阵回测、通用 AI Agent Skill 以及零依赖 MCP JSON-RPC 2.0 服务端。
 
-> **范围说明：** TCS-1 是零权重离散分词标准，不是类似 Google TimesFM 或 Moirai 的神经网络预测模型。下表对比对象均为闭式离散化代理（proxy），用于检验几何有效性、极端尾值保留与回测一致性。
-
 ## 安装为 AI Agent Skill（Claude / Gemini / OpenAI Codex / Cursor 等）
 
 ```sh
@@ -17,6 +15,8 @@ npx skills add johnnyduo/candela
 Skill 源文件：[skills/candela/SKILL.md](../skills/candela/SKILL.md)
 
 ## 实测结果（`benchmarks/results.json`，每种机制 N = 10,000）
+
+*注: 以下对比行评估闭式离散化代理（不含预训练神经网络权重），用于隔离检验量化精度、极端尾值保留、无套利约束与回测一致性。*
 
 - **套利违规率:** TCS-1 全层级 **0.00%**；对比 BSQ-20b 代理 **52.11% – 62.50%**、FSQ `[8,5,5,5]` 代理 **53.41% – 73.68%**
 - **Heston–Merton 股票 RMSE:** `T2` **0.299 bps**（`T0+T1` 32 位为 **4.74 bps**）对比 BSQ 代理 **119.96 bps**（MSE 降低 **160,858×**）

@@ -14,7 +14,7 @@ metadata:
 
 TCS-1 encodes financial bars into a single Gray-coded 64-bit unsigned integer (`KToken64: u64`) with zero neural weights (`0 B`) and guaranteed no-arbitrage geometry (`0 < L <= min(O, C) <= max(O, C) <= H`) at every prefix tier (`T0` 12b, `T0+T1` 32b, `T0+T1+T2` 64b). An optional IEEE-754 XOR residual sidecar restores exact `f64` values (`0.0000 bps`) for archival replay.
 
-Note on scope: TCS-1 is a discrete **tokenization standard**, not a trained neural forecaster like Google TimesFM, Moirai, or Chronos. It sits one layer below those models and produces deterministic, cross-language bit-exact market representations.
+Candela (TCS-1) is a discrete tokenization standard sitting one layer below forecasting models.
 
 ## When to use this skill
 

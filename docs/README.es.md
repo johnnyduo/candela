@@ -6,8 +6,6 @@
 
 Mediante coordenadas logarítmicas canónicas, compansión `asinh` hasta ±60σ, planos jerárquicos (`T0` 12b | `T1` 20b | `T2` 32b) y actualización causal en lazo cerrado, TCS-1 garantiza `0.00%` de violaciones de arbitraje en todos los niveles. Incluye exportadores para 5 librerías de gráficos (Lightweight Charts, Apache ECharts, Plotly.js, uPlot, Highcharts Stock), pronóstico HAR-RV + CTW, backtest matricial paralelo, un Agent Skill instalable con `npx` y un servidor MCP JSON-RPC 2.0 sin dependencias.
 
-> **Alcance:** TCS-1 es un estándar discreto de tokenización sin pesos, no un modelo neuronal de pronóstico como Google TimesFM o Moirai. Las comparaciones evalúan proxies cerrados de discretización en fidelidad, colas, validez geométrica y paridad de backtest.
-
 ## Instalar como Agent Skill (Claude, Gemini, OpenAI Codex, Cursor, etc.)
 
 ```sh
@@ -17,6 +15,8 @@ npx skills add johnnyduo/candela
 Archivo del skill: [skills/candela/SKILL.md](../skills/candela/SKILL.md)
 
 ## Resultados Medidos (`benchmarks/results.json`, N = 10,000)
+
+*Nota: las filas comparativas evalúan proxies cerrados de discretización (sin pesos neuronales preentrenados) para aislar fidelidad, colas, validez geométrica y paridad de backtest.*
 
 - **Violaciones de arbitraje:** TCS-1 **0.00%** frente a proxy BSQ-20b **52.11% – 62.50%** y proxy FSQ `[8,5,5,5]` **53.41% – 73.68%**
 - **RMSE Heston–Merton:** `T2` **0.299 bps** (`T0+T1` 32b: **4.74 bps**) frente a proxy BSQ **119.96 bps** (MSE **160,858×** menor)
