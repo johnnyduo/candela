@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 260" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
   <rect width="920" height="260" fill="#ffffff" rx="8"/>
-  <text x="20" y="30" font-size="15" font-weight="700" fill="#0f172a">TCS-1 KToken64 Hierarchical Prefix Bit-Plane Layout (64 bits, MSB 63 → LSB 0)</text>
+  <text x="20" y="30" font-size="15" font-weight="700" fill="#0f172a">Candela (TCS-1) KToken64 Hierarchical Prefix Bit-Plane Layout (64 bits, MSB 63 → LSB 0)</text>
   <rect x="20" y="64" width="165" height="32" fill="#1d4ed8" rx="4"/>
   <text x="102" y="85" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">T0 · 12 bits (63..52)</text>
   <rect x="193" y="64" width="275" height="32" fill="#0f766e" rx="4"/>
