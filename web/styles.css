@@ -102,27 +102,6 @@
     --modal-shadow: var(--modal-shadow-dark);
   }
 
-  @supports (color: light-dark(white, black)) {
-    --bg: light-dark(var(--bg-light), var(--bg-dark));
-    --surface: light-dark(var(--surface-light), var(--surface-dark));
-    --surface2: light-dark(var(--surface2-light), var(--surface2-dark));
-    --border: light-dark(var(--border-light), var(--border-dark));
-    --border-soft: light-dark(var(--border-soft-light), var(--border-soft-dark));
-    --text: light-dark(var(--text-light), var(--text-dark));
-    --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
-    --muted: light-dark(var(--muted-light), var(--muted-dark));
-    --accent: light-dark(var(--accent-light), var(--accent-dark));
-    --bull: light-dark(var(--bull-light), var(--bull-dark));
-    --bear: light-dark(var(--bear-light), var(--bear-dark));
-    --overlay: light-dark(var(--overlay-light), var(--overlay-dark));
-    --btn-primary-bg: light-dark(var(--btn-primary-bg-light), var(--btn-primary-bg-dark));
-    --btn-primary-fg: light-dark(var(--btn-primary-fg-light), var(--btn-primary-fg-dark));
-    --bit-t0-bg: light-dark(var(--bit-t0-bg-light), var(--bit-t0-bg-dark));
-    --bit-t0-fg: light-dark(var(--bit-t0-fg-light), var(--bit-t0-fg-dark));
-    --scrollbar-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
-    --scrollbar-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
-  }
-
   accent-color: var(--accent);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   --font-sans: "Helvetica Neue", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -599,7 +578,7 @@ textarea {
 }
 
 .toolbar label select {
-  max-inline-size: 184px;
+  max-inline-size: 210px;
 }
 
 @media (max-width: 760px) {

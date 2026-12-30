@@ -145,9 +145,9 @@ worker.addEventListener('message', ({ data }) => {
 
 async function initWasm() {
   const res = await fetch(new URL('./tokcandle.wasm', import.meta.url));
-  const contentLen = Number(res.headers.get('content-length') || 0);
+  const hasEncoding = Boolean(res.headers.get('content-encoding'));
+  let byteLength = hasEncoding ? 0 : Number(res.headers.get('content-length') || 0);
   let instantiated;
-  let byteLength = contentLen;
   if (typeof WebAssembly.instantiateStreaming === 'function') {
     try {
       const clone = res.clone();
@@ -271,8 +271,18 @@ async function initWasm() {
   };
 }
 
+let colorProbe = null;
 function cssVar(name) {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  if (name.endsWith('-rgb')) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+  if (!colorProbe) {
+    colorProbe = document.createElement('span');
+    colorProbe.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none;width:0;height:0';
+    document.body.appendChild(colorProbe);
+  }
+  colorProbe.style.color = `var(${name})`;
+  return getComputedStyle(colorProbe).color || getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
 function prepareCanvas(canvas, logicalW, logicalH) {
