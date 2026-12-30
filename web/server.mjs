@@ -40,5 +40,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(port, '127.0.0.1', () => {
-  console.log(`TCS-1 Workbench serving at http://127.0.0.1:${port}/`);
+  console.log(`Candela · TCS-1 Studio serving at http://127.0.0.1:${port}/`);
 });

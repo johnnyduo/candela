@@ -94,6 +94,33 @@ let rotYaw = 0.65;
 let rotPitch = 0.52;
 let dragging = false;
 let lastPt = [0, 0];
+let cached3d = null;
+let cached3dSeed = null;
+let hoverRaf = 0;
+let pendingPointer = null;
+let streamActive = false;
+let streamPausedByVisibility = false;
+let chartVisible = true;
+
+async function yieldToMain() {
+  if ('scheduler' in window && typeof window.scheduler.yield === 'function') {
+    await window.scheduler.yield();
+  } else {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+function setBtnLabel(btn, text) {
+  if (!btn) return;
+  const label = btn.querySelector('.btn-label');
+  if (label) label.textContent = text;
+  else btn.textContent = text;
+}
+
+function localeText(key, fallback) {
+  const lang = document.documentElement.lang || 'en';
+  return I18N[lang]?.[key] ?? I18N.en?.[key] ?? fallback;
+}
 
 const worker = new Worker(new URL('./compute-worker.js', import.meta.url), { type: 'module' });
 worker.addEventListener('message', ({ data }) => {
@@ -118,9 +145,26 @@ worker.addEventListener('message', ({ data }) => {
 
 async function initWasm() {
   const res = await fetch(new URL('./tokcandle.wasm', import.meta.url));
-  const bytes = await res.arrayBuffer();
-  document.getElementById('kpi-wasm-size').textContent = `${(bytes.byteLength / 1024).toFixed(1)} KB binary`;
-  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const contentLen = Number(res.headers.get('content-length') || 0);
+  let instantiated;
+  let byteLength = contentLen;
+  if (typeof WebAssembly.instantiateStreaming === 'function') {
+    try {
+      const clone = res.clone();
+      instantiated = await WebAssembly.instantiateStreaming(clone, {});
+      if (!byteLength) byteLength = (await res.arrayBuffer()).byteLength;
+    } catch {
+      const bytes = await res.arrayBuffer();
+      byteLength = bytes.byteLength;
+      instantiated = await WebAssembly.instantiate(bytes, {});
+    }
+  } else {
+    const bytes = await res.arrayBuffer();
+    byteLength = bytes.byteLength;
+    instantiated = await WebAssembly.instantiate(bytes, {});
+  }
+  document.getElementById('kpi-wasm-size').textContent = `${(byteLength / 1024).toFixed(1)} KB binary`;
+  const { instance } = instantiated;
   const ex = instance.exports;
   const alloc = (len) => ex.wasm_alloc(len, 8);
   const free = (ptr, len) => ex.wasm_free(ptr, len, 8);
@@ -306,6 +350,8 @@ document.getElementById('lang-select').addEventListener('change', (e) => {
     const k = el.getAttribute('data-i18n');
     if (dict[k]) el.textContent = dict[k];
   }
+  if (streamActive) setBtnLabel(streamBtn, localeText('btn_stream_active', 'Stop stream'));
+  if (binanceWs) setBtnLabel(binanceBtn, localeText('btn_binance_active', 'Stop Binance WSS'));
 });
 
 // Accessible Tabs
@@ -320,7 +366,7 @@ function selectTab(selected, moveFocus = false) {
     if (active) { panel.removeAttribute('hidden'); panel.setAttribute('tabindex', '0'); }
     else { panel.setAttribute('hidden', 'until-found'); panel.removeAttribute('tabindex'); }
   });
-  selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  selected.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
   if (moveFocus) selected.focus();
   if (selected.id === 'tab-backtest') runBacktestAndForecast();
 }
@@ -328,10 +374,28 @@ tabs.forEach((tab, i) => {
   tab.addEventListener('click', () => selectTab(tab));
   tab.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowRight') { e.preventDefault(); selectTab(tabs[(i + 1) % tabs.length], true); }
-    if (e.key === 'ArrowLeft') { e.preventDefault(); selectTab(tabs[(i - 1 + tabs.length) % tabs.length], true); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); selectTab(tabs[(i - 1 + tabs.length) % tabs.length], true); }
+    else if (e.key === 'Home') { e.preventDefault(); selectTab(tabs[0], true); }
+    else if (e.key === 'End') { e.preventDefault(); selectTab(tabs[tabs.length - 1], true); }
   });
 });
 panels.forEach((p, i) => p.addEventListener('beforematch', () => selectTab(tabs[i])));
+
+// Scroll-fade fallback for browsers without scroll-driven animations
+if (!CSS.supports('animation-timeline', 'scroll()')) {
+  for (const scroller of document.querySelectorAll('.tablist.scroller')) {
+    const first = scroller.firstElementChild;
+    const last = scroller.lastElementChild;
+    if (!first || !last) continue;
+    const fadeObserver = new IntersectionObserver((entries) => {
+      for (const { target, intersectionRatio } of entries) {
+        scroller.classList.toggle(target === first ? 'more-start' : 'more-end', intersectionRatio < 1);
+      }
+    }, { root: scroller, threshold: 1, rootMargin: '1px' });
+    fadeObserver.observe(first);
+    fadeObserver.observe(last);
+  }
+}
 
 function recomputeAndRender(regenerate = false) {
   if (!wasm) return;
@@ -366,25 +430,25 @@ function recomputeAndRender(regenerate = false) {
     ['TCS-1 T0 (coarse)', '12b', wasm.evaluateFidelity(activeBars, decoded.t0), false],
     ['TCS-1 T0+T1', '32b', wasm.evaluateFidelity(activeBars, decoded.t1), false],
     ['TCS-1 T0+T1+T2 (asinh)', '64b', wasm.evaluateFidelity(activeBars, decoded.t2), true],
-    ['Linear Canon. ±5σ', '64b', wasm.evaluateFidelity(activeBars, decoded.lin64), false],
-    ['KiT Log-Ratio (8b/ch)', '40b', wasm.evaluateFidelity(activeBars, decoded.kit), false],
-    ['Patch RevIN', '32b', wasm.evaluateFidelity(activeBars, decoded.revin), false],
-    ['Chronos-style Bin', '48b', wasm.evaluateFidelity(activeBars, decoded.chronos), false],
-    ['Kronos-style BSQ', '20b', wasm.evaluateFidelity(activeBars, decoded.bsq), false],
-    ['FSQ [8,5,5,5]', '10b', wasm.evaluateFidelity(activeBars, decoded.fsq), false],
+    ['Linear canon. ±5σ', '64b', wasm.evaluateFidelity(activeBars, decoded.lin64), false],
+    ['5D log-ratio proxy', '40b', wasm.evaluateFidelity(activeBars, decoded.kit), false],
+    ['RevIN-8b proxy', '32b', wasm.evaluateFidelity(activeBars, decoded.revin), false],
+    ['Mean-scaled bin proxy', '48b', wasm.evaluateFidelity(activeBars, decoded.chronos), false],
+    ['BSQ-20b proxy', '20b', wasm.evaluateFidelity(activeBars, decoded.bsq), false],
+    ['FSQ [8,5,5,5] proxy', '10b', wasm.evaluateFidelity(activeBars, decoded.fsq), false],
   ];
   const r2 = rows[2][2], rb = rows[7][2];
   document.getElementById('kpi-arb').textContent = `${(r2[7] * 100).toFixed(2)}%`;
-  document.getElementById('kpi-arb-sub').textContent = `vs ${(rb[7] * 100).toFixed(1)}% BSQ · ${(rows[8][2][7] * 100).toFixed(1)}% FSQ`;
+  document.getElementById('kpi-arb-sub').textContent = `vs ${(rb[7] * 100).toFixed(1)}% BSQ-20b · ${(rows[8][2][7] * 100).toFixed(1)}% FSQ proxy`;
   document.getElementById('kpi-rmse').textContent = `${r2[0].toFixed(3)} bps`;
-  document.getElementById('kpi-rmse-sub').textContent = `vs ${rb[0].toFixed(1)} bps BSQ`;
+  document.getElementById('kpi-rmse-sub').textContent = `vs ${rb[0].toFixed(1)} bps BSQ-20b proxy`;
   document.getElementById('kpi-gain').textContent = `${Math.round(r2[2] > 0 ? rb[2] / r2[2] : 0).toLocaleString()}×`;
 
   document.getElementById('compare-tbody').innerHTML = rows.map(([name, bits, r, hl]) => {
     const arbPct = r[7] * 100;
     const arbHtml = arbPct === 0
-      ? `<span class="badge-ok">✓ 0.00%</span>`
-      : `<span class="badge-warn">⚠ ${arbPct.toFixed(2)}%</span>`;
+      ? `<span class="badge-ok">0.00%</span>`
+      : `<span class="badge-warn">${arbPct.toFixed(2)}%</span>`;
     return `
     <tr class="${hl ? 'row-highlight' : ''}">
       <th scope="row">${name}</th>
@@ -520,17 +584,33 @@ function draw2D() {
     ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(padL, yh); ctx.lineTo(w - padR, yh); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = cssVar('--accent');
+    ctx.fillStyle = cssVar('--btn-primary-bg');
     ctx.fillRect(4, yh - 10, padL - 10, 20);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 10.5px ui-monospace, monospace';
+    ctx.fillStyle = cssVar('--btn-primary-fg');
+    ctx.font = '600 10.5px ui-monospace, monospace';
     ctx.textAlign = 'right';
     ctx.fillText(hc >= 1000 ? hc.toFixed(1) : hc.toFixed(3), padL - 10, yh + 4);
     hoverYPrice = hc;
     const tok = activeTokens[hoverIndex];
     document.getElementById('chart-status').textContent =
       `bar #${hoverIndex} | O=${activeBars[hoverIndex * 6].toFixed(2)} C=${hc.toFixed(2)} V=${activeBars[hoverIndex * 6 + 4].toFixed(1)} | KToken64=0x${tok.toString(16).padStart(16, '0')}`;
+  } else {
+    document.getElementById('chart-status').textContent =
+      'Hover a candle · Click to inspect KToken64 · Drag in 3D mode to orbit';
   }
+}
+
+function get3dPanelData() {
+  const A = 6, N = 160;
+  if (!cached3d || cached3dSeed !== seedCounter) {
+    const panel = new Float64Array(A * N * 6);
+    for (let a = 0; a < A; a++) {
+      panel.set(wasm.generateRegime(N, a % 3, 100 + a * 30, seedCounter + BigInt(a * 17)), a * N * 6);
+    }
+    cached3d = { A, ...wasm.panel3dCov(panel, A, N) };
+    cached3dSeed = seedCounter;
+  }
+  return cached3d;
 }
 
 function draw3D() {
@@ -538,10 +618,8 @@ function draw3D() {
   const { ctx, w, h } = prepareCanvas(canvas, 1120, 420);
   ctx.fillStyle = cssVar('--surface'); ctx.fillRect(0, 0, w, h);
 
-  const A = 6, N = 160;
-  const panel = new Float64Array(A * N * 6);
-  for (let a = 0; a < A; a++) panel.set(wasm.generateRegime(N, a % 3, 100 + a * 30, seedCounter + BigInt(a * 17)), a * N * 6);
-  const { delta, corr } = wasm.panel3dCov(panel, A, N);
+  const { A, delta, corr } = get3dPanelData();
+  const bull = cssVar('--bull'), bear = cssVar('--bear'), text = cssVar('--text');
 
   const cy = Math.cos(rotYaw), sy = Math.sin(rotYaw), cp = Math.cos(rotPitch), sp = Math.sin(rotPitch);
   const proj = (x, y, z) => {
@@ -551,7 +629,6 @@ function draw3D() {
     return [w * 0.5 + x1 * 56, h * 0.56 - y2 * 56];
   };
 
-  // Draw 3D bars for Ledoit-Wolf correlation matrix
   for (let i = 0; i < A; i++) {
     for (let j = 0; j < A; j++) {
       const v = corr[i * A + j];
@@ -559,17 +636,17 @@ function draw3D() {
       const barH = Math.max(0.15, (v + 1) * 1.4);
       const [bx, by] = proj(x, 0, z);
       const [tx, ty] = proj(x, barH, z);
-      const hue = v >= 0 ? 155 : 25;
-      ctx.strokeStyle = `oklch(${52 + Math.abs(v) * 18}% 0.16 ${hue})`;
-      ctx.lineWidth = 22;
-      ctx.lineCap = 'round';
+      ctx.strokeStyle = v >= 0 ? bull : bear;
+      ctx.globalAlpha = 0.35 + Math.min(0.65, Math.abs(v) * 0.65);
+      ctx.lineWidth = 20;
+      ctx.lineCap = 'butt';
       ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(tx, ty); ctx.stroke();
-      ctx.fillStyle = cssVar('--text'); ctx.font = '11px ui-monospace, monospace'; ctx.textAlign = 'center';
-      ctx.fillText(v.toFixed(2), tx, ty - 14);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = text; ctx.font = '11px ui-monospace, monospace'; ctx.textAlign = 'center';
+      ctx.fillText(v.toFixed(2), tx, ty - 8);
     }
   }
-  ctx.lineCap = 'butt';
-  document.getElementById('chart-status').textContent = `3D Multi-Asset Ledoit–Wolf Correlation Surface (${A}×${A}, shrinkage δ=${delta.toFixed(3)}) · Drag to orbit`;
+  document.getElementById('chart-status').textContent = `3D multi-asset Ledoit–Wolf correlation surface (${A}×${A}, shrinkage δ=${delta.toFixed(3)}) · Drag to orbit`;
 }
 
 function draw4D() {
@@ -604,30 +681,49 @@ function draw4D() {
   document.getElementById('chart-status').textContent = '4D Monoid-Consistent Multi-Timeframe Pyramid (Theorem 6) — Exact 0.00% Arbitrage Across All Levels';
 }
 
-// Pointer events (2D inspect + 3D drag-orbit)
+// Pointer events (RAF-coalesced 2D inspect + 3D drag-orbit)
 const canvas = document.getElementById('candle-canvas');
 canvas.addEventListener('pointerdown', (e) => {
   if (document.getElementById('dim-select').value === '3d') { dragging = true; lastPt = [e.clientX, e.clientY]; }
 });
 window.addEventListener('pointerup', () => { dragging = false; });
-canvas.addEventListener('pointermove', (e) => {
-  const dim = document.getElementById('dim-select').value;
-  if (dim === '3d' && dragging) {
-    rotYaw += (e.clientX - lastPt[0]) * 0.008;
-    rotPitch = Math.max(-1.2, Math.min(1.2, rotPitch + (e.clientY - lastPt[1]) * 0.008));
-    lastPt = [e.clientX, e.clientY];
-    draw3D();
-    return;
+canvas.addEventListener('pointerleave', () => {
+  if (document.getElementById('dim-select').value === '2d' && hoverIndex !== -1) {
+    hoverIndex = -1;
+    draw2D();
   }
-  if (dim !== '2d') return;
-  const rect = canvas.getBoundingClientRect();
-  const logicalW = 1120;
-  const x = (e.clientX - rect.left) * (logicalW / rect.width);
-  const total = (activeBars.length / 6) | 0;
-  const count = Math.min(total, Number(document.getElementById('bars-select').value));
-  const start = Math.max(0, total - count);
-  const j = Math.floor(((x - 64) / (logicalW - 80)) * count);
-  if (j >= 0 && j < count) { hoverIndex = start + j; draw2D(); }
+});
+canvas.addEventListener('pointermove', (e) => {
+  pendingPointer = { clientX: e.clientX, clientY: e.clientY };
+  if (hoverRaf) return;
+  hoverRaf = requestAnimationFrame(() => {
+    hoverRaf = 0;
+    const pt = pendingPointer;
+    if (!pt) return;
+    const dim = document.getElementById('dim-select').value;
+    if (dim === '3d' && dragging) {
+      rotYaw += (pt.clientX - lastPt[0]) * 0.008;
+      rotPitch = Math.max(-1.2, Math.min(1.2, rotPitch + (pt.clientY - lastPt[1]) * 0.008));
+      lastPt = [pt.clientX, pt.clientY];
+      draw3D();
+      return;
+    }
+    if (dim !== '2d') return;
+    const rect = canvas.getBoundingClientRect();
+    const logicalW = 1120;
+    const x = (pt.clientX - rect.left) * (logicalW / rect.width);
+    const total = (activeBars.length / 6) | 0;
+    const count = Math.min(total, Number(document.getElementById('bars-select').value));
+    const start = Math.max(0, total - count);
+    const j = Math.floor(((x - 64) / (logicalW - 80)) * count);
+    if (j >= 0 && j < count) {
+      const nextIdx = start + j;
+      if (nextIdx !== hoverIndex) {
+        hoverIndex = nextIdx;
+        draw2D();
+      }
+    }
+  });
 });
 canvas.addEventListener('click', () => {
   if (document.getElementById('dim-select').value !== '2d' || hoverIndex < 0 || hoverIndex >= activeTokens.length) return;
@@ -638,14 +734,14 @@ canvas.addEventListener('click', () => {
   document.getElementById('inspector-title').textContent = `Bar #${i} · KToken64 = 0x${tok.toString(16).padStart(16, '0')}`;
   document.getElementById('inspector-body').innerHTML = `
     <div class="bit-bar">
-      <div class="bit-seg t0">T0<br>0x${t0.toString(16).padStart(3, '0')}</div>
-      <div class="bit-seg t1">T1<br>0x${t1.toString(16).padStart(5, '0')}</div>
-      <div class="bit-seg t2">T2<br>0x${t2.toString(16).padStart(8, '0')}</div>
+      <div class="bit-seg t0">T0<small>0x${t0.toString(16).padStart(3, '0')}</small></div>
+      <div class="bit-seg t1">T1<small>0x${t1.toString(16).padStart(5, '0')}</small></div>
+      <div class="bit-seg t2">T2<small>0x${t2.toString(16).padStart(8, '0')}</small></div>
     </div>
     <div class="inspector-grid">
-      <div class="insp-cell"><span>Raw Close</span>${rawC.toFixed(4)}</div>
-      <div class="insp-cell"><span>TCS-1 T2 Close</span>${t2C.toFixed(4)} (${(Math.abs(Math.log(t2C / rawC)) * 10000).toFixed(3)} bps)</div>
-      <div class="insp-cell"><span>BSQ 20b Close</span>${bsqC.toFixed(4)} (${(Math.abs(Math.log(bsqC / rawC)) * 10000).toFixed(1)} bps)</div>
+      <div class="insp-cell"><span>Raw close</span>${rawC.toFixed(4)}</div>
+      <div class="insp-cell"><span>TCS-1 T2 close</span>${t2C.toFixed(4)} (${(Math.abs(Math.log(t2C / rawC)) * 10000).toFixed(3)} bps)</div>
+      <div class="insp-cell"><span>BSQ-20b proxy close</span>${bsqC.toFixed(4)} (${(Math.abs(Math.log(bsqC / rawC)) * 10000).toFixed(1)} bps)</div>
       <div class="insp-cell"><span>Canonical g / b</span>${cb[0].toFixed(5)} / ${cb[1].toFixed(5)}</div>
       <div class="insp-cell"><span>Wicks u / d (≥0)</span>${cb[2].toFixed(5)} / ${cb[3].toFixed(5)}</div>
       <div class="insp-cell"><span>Δv / VWAP ψ</span>${cb[4].toFixed(4)} / ${cb[5].toFixed(3)}</div>
@@ -654,7 +750,7 @@ canvas.addEventListener('click', () => {
 });
 
 // Backtest & HAR-RV Forecast
-function runBacktestAndForecast() {
+async function runBacktestAndForecast() {
   if (!wasm || activeBars.length < 30) return;
   const strats = Number(document.getElementById('bt-strats').value);
   const cost = Number(document.getElementById('bt-cost').value);
@@ -676,18 +772,24 @@ function runBacktestAndForecast() {
   const { ctx: hctx, w: hw, h: hh } = prepareCanvas(hc, 540, 270);
   const cols = Math.ceil(Math.sqrt(strats)), rows = Math.ceil(strats / cols);
   const cw = hw / cols, ch = hh / rows;
-  hctx.clearRect(0, 0, hw, hh);
+  const surf = cssVar('--surface2'), bull = cssVar('--bull'), bear = cssVar('--bear');
+  hctx.fillStyle = surf;
+  hctx.fillRect(0, 0, hw, hh);
   for (let i = 0; i < strats; i++) {
     const t = Math.max(-1, Math.min(1, resRaw[i * 9 + 2] / 2.5));
-    hctx.fillStyle = t >= 0 ? `oklch(${52 + (1 - t) * 24}% ${0.06 + t * 0.14} 155)` : `oklch(${52 + (1 + t) * 24}% ${0.06 - t * 0.15} 25)`;
-    hctx.fillRect((i % cols) * cw, Math.floor(i / cols) * ch, cw + 0.5, ch + 0.5);
+    hctx.fillStyle = t >= 0 ? bull : bear;
+    hctx.globalAlpha = 0.14 + Math.abs(t) * 0.78;
+    hctx.fillRect((i % cols) * cw, Math.floor(i / cols) * ch, Math.max(1, cw - 0.5), Math.max(1, ch - 0.5));
   }
+  hctx.globalAlpha = 1;
 
   const eqRaw = wasm.equityCurve(activeBars, bestIdx % 4, 8, 32, 1.0, cost);
   const eqTcs = wasm.equityCurve(decoded.t2, bestIdx % 4, 8, 32, 1.0, cost);
   const eqBsq = wasm.equityCurve(decoded.bsq, bestIdx % 4, 8, 32, 1.0, cost);
   document.getElementById('eq-status').textContent = `Best Sharpe=${bestSh.toFixed(2)} · Raw=${eqRaw[eqRaw.length - 1].toFixed(3)}x`;
   drawEquity(eqRaw, eqTcs, eqBsq);
+
+  await yieldToMain();
 
   const tf0 = performance.now();
   const fc = wasm.forecastMcV2(activeBars, H, 256);
@@ -705,7 +807,8 @@ function drawForecastV2(fc, H) {
   const c = document.getElementById('forecast-canvas');
   const { ctx, w, h } = prepareCanvas(c, 540, 270);
   const pad = 26;
-  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = cssVar('--surface');
+  ctx.fillRect(0, 0, w, h);
   const n = (activeBars.length / 6) | 0, histLen = Math.min(n, 48), hist = [];
   for (let i = n - histLen; i < n; i++) hist.push(activeBars[i * 6 + 3]);
   const median = fc.slice(0, H), p05 = fc.slice(H, 2 * H), p10 = fc.slice(2 * H, 3 * H), p25 = fc.slice(3 * H, 4 * H);
@@ -715,19 +818,20 @@ function drawForecastV2(fc, H) {
   const xOf = (i) => pad + (i / (histLen + H - 1)) * (w - pad * 2);
   const yOf = (v) => pad + (1 - (v - lo) / (hi - lo)) * (h - pad * 2);
 
+  const fanRgb = cssVar('--fan-rgb') || '35 87 137';
   const fan = (upper, lower, fill) => {
     ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(xOf(histLen - 1), yOf(hist[histLen - 1]));
     for (let i = 0; i < H; i++) ctx.lineTo(xOf(histLen + i), yOf(upper[i]));
     for (let i = H - 1; i >= 0; i--) ctx.lineTo(xOf(histLen + i), yOf(lower[i]));
     ctx.closePath(); ctx.fill();
   };
-  fan(p95, p05, 'oklch(62% 0.14 250 / 0.12)');
-  fan(p90, p10, 'oklch(58% 0.16 250 / 0.20)');
-  fan(p75, p25, 'oklch(54% 0.18 250 / 0.30)');
+  fan(p95, p05, `rgb(${fanRgb} / 0.12)`);
+  fan(p90, p10, `rgb(${fanRgb} / 0.22)`);
+  fan(p75, p25, `rgb(${fanRgb} / 0.34)`);
 
-  ctx.strokeStyle = cssVar('--text'); ctx.lineWidth = 2; ctx.beginPath();
+  ctx.strokeStyle = cssVar('--text'); ctx.lineWidth = 1.8; ctx.beginPath();
   hist.forEach((v, i) => (i === 0 ? ctx.moveTo(xOf(i), yOf(v)) : ctx.lineTo(xOf(i), yOf(v)))); ctx.stroke();
-  ctx.strokeStyle = cssVar('--accent'); ctx.lineWidth = 2.4; ctx.beginPath();
+  ctx.strokeStyle = cssVar('--accent'); ctx.lineWidth = 2.2; ctx.beginPath();
   ctx.moveTo(xOf(histLen - 1), yOf(hist[histLen - 1]));
   for (let i = 0; i < H; i++) ctx.lineTo(xOf(histLen + i), yOf(median[i])); ctx.stroke();
 }
@@ -736,7 +840,8 @@ function drawEquity(raw, tcs, bsq) {
   const c = document.getElementById('equity-canvas');
   const { ctx, w, h } = prepareCanvas(c, 1120, 220);
   const pad = 26;
-  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = cssVar('--surface');
+  ctx.fillRect(0, 0, w, h);
   let lo = Infinity, hi = -Infinity;
   for (let i = 0; i < raw.length; i++) { lo = Math.min(lo, raw[i], tcs[i], bsq[i]); hi = Math.max(hi, raw[i], tcs[i], bsq[i]); }
   const m = (hi - lo) * 0.08 || 0.1; lo -= m; hi += m;
@@ -760,43 +865,89 @@ function updateExportPreview() {
 document.getElementById('export-format').addEventListener('change', updateExportPreview);
 document.querySelector('[commandfor="export-dialog"]').addEventListener('click', updateExportPreview);
 document.getElementById('btn-copy-export').addEventListener('click', async () => {
-  await navigator.clipboard?.writeText(document.getElementById('export-preview').value);
+  const btn = document.getElementById('btn-copy-export');
+  try {
+    await navigator.clipboard?.writeText(document.getElementById('export-preview').value);
+    btn.textContent = 'Copied';
+    setTimeout(() => { btn.textContent = 'Copy JSON'; }, 1500);
+  } catch {
+    btn.textContent = 'Copy failed';
+    setTimeout(() => { btn.textContent = 'Copy JSON'; }, 1500);
+  }
 });
 document.getElementById('btn-dl-export').addEventListener('click', () => {
   const fmt = document.getElementById('export-format').value;
   const blob = new Blob([JSON.stringify(formatForLib(activeBars, fmt), null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = `tcs1-${fmt}.json`; a.click();
+  a.href = URL.createObjectURL(blob); a.download = `candela-tcs1-${fmt}.json`; a.click();
   URL.revokeObjectURL(a.href);
 });
 
-// Live Stream Toggle
+// Live Stream Toggle (pauses when tab is hidden or canvas skipped)
 const streamBtn = document.getElementById('btn-stream');
+function tickSimStream() {
+  const n = (rawBars.length / 6) | 0;
+  if (n < 2) return;
+  const lastC = rawBars[(n - 1) * 6 + 3];
+  const ret = (Math.random() - 0.495) * 0.015;
+  const nextC = lastC * Math.exp(ret);
+  const hi = Math.max(lastC, nextC) * (1 + Math.random() * 0.004);
+  const lo = Math.min(lastC, nextC) * (1 - Math.random() * 0.004);
+  const v = 10000 + Math.random() * 8000;
+  const next = new Float64Array(rawBars.length);
+  next.set(rawBars.subarray(6), 0);
+  next.set([lastC, hi, lo, nextC, v, v * 0.5 * (lastC + nextC)], rawBars.length - 6);
+  rawBars = next;
+  recomputeAndRender(false);
+}
+
+function syncStreamInterval() {
+  const shouldRun = streamActive && !document.hidden && chartVisible;
+  if (shouldRun && !streamTimer) {
+    streamTimer = setInterval(tickSimStream, 550);
+  } else if (!shouldRun && streamTimer) {
+    clearInterval(streamTimer);
+    streamTimer = null;
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  streamPausedByVisibility = document.hidden;
+  syncStreamInterval();
+});
+
+const chartCard = document.querySelector('#panel-lab .canvas-card');
+if (chartCard) {
+  if ('contentVisibility' in document.documentElement.style) {
+    chartCard.addEventListener('contentvisibilityautostatechange', (ev) => {
+      chartVisible = !ev.skipped;
+      syncStreamInterval();
+    });
+  } else {
+    const visObs = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        chartVisible = entry.isIntersecting;
+        syncStreamInterval();
+      }
+    }, { rootMargin: '200px' });
+    visObs.observe(chartCard);
+  }
+}
+
 streamBtn.addEventListener('click', () => {
-  if (streamTimer) {
-    clearInterval(streamTimer); streamTimer = null;
-    streamBtn.textContent = I18N[document.documentElement.lang]?.btn_stream ?? '▶ Live Stream';
+  if (streamActive) {
+    streamActive = false;
+    syncStreamInterval();
+    setBtnLabel(streamBtn, localeText('btn_stream', 'Live stream'));
     streamBtn.classList.remove('active');
-    if (!binanceWs) setLivePill('WASM Ready', false);
+    if (!binanceWs) setLivePill('WASM ready', false);
   } else {
     stopBinanceWs();
-    streamBtn.textContent = '⏸ Streaming'; streamBtn.classList.add('active');
-    setLivePill('Sim Stream', true);
-    streamTimer = setInterval(() => {
-      const n = (rawBars.length / 6) | 0;
-      if (n < 2) return;
-      const lastC = rawBars[(n - 1) * 6 + 3];
-      const ret = (Math.random() - 0.495) * 0.015;
-      const nextC = lastC * Math.exp(ret);
-      const hi = Math.max(lastC, nextC) * (1 + Math.random() * 0.004);
-      const lo = Math.min(lastC, nextC) * (1 - Math.random() * 0.004);
-      const v = 10000 + Math.random() * 8000;
-      const next = new Float64Array(rawBars.length);
-      next.set(rawBars.subarray(6), 0);
-      next.set([lastC, hi, lo, nextC, v, v * 0.5 * (lastC + nextC)], rawBars.length - 6);
-      rawBars = next;
-      recomputeAndRender(false);
-    }, 550);
+    streamActive = true;
+    setBtnLabel(streamBtn, localeText('btn_stream_active', 'Stop stream'));
+    streamBtn.classList.add('active');
+    setLivePill('Sim stream', true);
+    syncStreamInterval();
   }
 });
 
@@ -809,10 +960,10 @@ function stopBinanceWs() {
   }
   binanceLiveSym = '';
   if (binanceBtn) {
-    binanceBtn.textContent = I18N[document.documentElement.lang]?.btn_binance ?? '⚡ Binance Live WSS';
+    setBtnLabel(binanceBtn, localeText('btn_binance', 'Binance live WSS'));
     binanceBtn.classList.remove('active');
   }
-  if (!streamTimer) setLivePill('WASM Ready', false);
+  if (!streamActive) setLivePill('WASM ready', false);
 }
 
 binanceBtn?.addEventListener('click', async () => {
@@ -820,13 +971,13 @@ binanceBtn?.addEventListener('click', async () => {
     stopBinanceWs();
     return;
   }
-  if (streamTimer) {
-    clearInterval(streamTimer);
-    streamTimer = null;
-    streamBtn.textContent = I18N[document.documentElement.lang]?.btn_stream ?? '▶ Live Stream';
+  if (streamActive) {
+    streamActive = false;
+    syncStreamInterval();
+    setBtnLabel(streamBtn, localeText('btn_stream', 'Live stream'));
     streamBtn.classList.remove('active');
   }
-  binanceBtn.textContent = 'Connecting…';
+  setBtnLabel(binanceBtn, 'Connecting…');
   try {
     const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=100');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -847,11 +998,11 @@ binanceBtn?.addEventListener('click', async () => {
 
     const ws = new WebSocket('wss://data-stream.binance.vision/ws/btcusdt@kline_1m');
     binanceWs = ws;
-    binanceBtn.textContent = '⏹ Stop Binance WSS';
+    setBtnLabel(binanceBtn, localeText('btn_binance_active', 'Stop Binance WSS'));
     binanceBtn.classList.add('active');
-    setLivePill('Binance Live WSS', true);
+    setLivePill('Binance live WSS', true);
     ws.addEventListener('message', (ev) => {
-      if (!wasm || !rawBars.length) return;
+      if (!wasm || !rawBars.length || document.hidden || streamPausedByVisibility) return;
       const msg = JSON.parse(ev.data);
       const k = msg?.k;
       if (!k) return;
@@ -873,14 +1024,14 @@ binanceBtn?.addEventListener('click', async () => {
         `LIVE ${binanceLiveSym} | C=${bar[3].toFixed(2)} V=${bar[4].toFixed(3)} | KToken64=0x${lastTok.toString(16).padStart(16, '0')} | ${(latUs / 1000).toFixed(2)} ms · 0.00% arb`;
     });
     ws.addEventListener('error', () => {
-      document.getElementById('chart-status').textContent = 'Binance WSS error — stopped cleanly.';
+      document.getElementById('chart-status').textContent = 'Binance WSS error — stopped cleanly';
       stopBinanceWs();
     });
     ws.addEventListener('close', () => {
       if (binanceWs === ws) stopBinanceWs();
     });
   } catch (err) {
-    document.getElementById('chart-status').textContent = `Binance fetch unavailable (${err.message}). Staying on local data.`;
+    document.getElementById('chart-status').textContent = `Binance fetch unavailable (${err.message}). Staying on local data`;
     stopBinanceWs();
   }
 });
@@ -891,7 +1042,7 @@ document.getElementById('regime-select').addEventListener('change', () => { stop
 document.getElementById('chart-select').addEventListener('change', () => recomputeAndRender(false));
 document.getElementById('overlay-select').addEventListener('change', renderActiveDim);
 document.getElementById('bars-select').addEventListener('change', () => recomputeAndRender(false));
-document.getElementById('btn-regen').addEventListener('click', () => { stopBinanceWs(); customBars = null; seedCounter += 1n; recomputeAndRender(true); });
+document.getElementById('btn-regen').addEventListener('click', () => { stopBinanceWs(); customBars = null; seedCounter += 1n; cached3d = null; recomputeAndRender(true); });
 document.getElementById('btn-run-bt').addEventListener('click', runBacktestAndForecast);
 document.getElementById('btn-run-bench').addEventListener('click', () => {
   const n = Number(document.getElementById('bench-n').value);
@@ -899,6 +1050,7 @@ document.getElementById('btn-run-bench').addEventListener('click', () => {
   worker.postMessage({ type: 'bench', n });
 });
 document.getElementById('btn-apply-csv').addEventListener('click', () => {
+  const errEl = document.getElementById('csv-error');
   const rows = [];
   for (const line of document.getElementById('csv-textarea').value.trim().split('\n')) {
     const nums = line.split(',').map((s) => Number(s.trim()));
@@ -907,7 +1059,15 @@ document.getElementById('btn-apply-csv').addEventListener('click', () => {
     const v = Number.isFinite(nums[4]) ? nums[4] : 1000;
     rows.push(o, hi, lo, cl, v, Number.isFinite(nums[5]) ? nums[5] : v * 0.5 * (o + cl));
   }
-  if (rows.length >= 24) { customBars = new Float64Array(rows); document.getElementById('csv-dialog').close(); recomputeAndRender(false); }
+  if (rows.length >= 24) {
+    if (errEl) { errEl.hidden = true; errEl.textContent = ''; }
+    customBars = new Float64Array(rows);
+    closeTopLayer(document.getElementById('csv-dialog'));
+    recomputeAndRender(false);
+  } else if (errEl) {
+    errEl.textContent = 'Provide at least 4 valid numeric rows (open,high,low,close[,volume,amount])';
+    errEl.hidden = false;
+  }
 });
 
 initWasm().then(() => recomputeAndRender(true));

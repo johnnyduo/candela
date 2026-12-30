@@ -4,86 +4,92 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Candela · TCS-1 Studio — 1D–4D Arbitrage-Free Financial Chart Tokenization Standard</title>
+  <meta name="description" content="Candela (TCS-1): Weightless, arbitrage-free 1D-4D financial chart tokenization workbench in Rust WASM and WebGPU">
+  <title>Candela Studio — TCS-1 Financial Chart Tokenization Standard</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cline x1='7' y1='3' x2='7' y2='21' stroke='%23111214' stroke-width='1.5'/%3E%3Crect x='4' y='8' width='6' height='8' fill='%23111214'/%3E%3Cline x1='17' y1='2' x2='17' y2='22' stroke='%23B93524' stroke-width='1.5'/%3E%3Crect x='14' y='6' width='6' height='10' fill='%23B93524'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="modulepreload" href="./app.js">
+  <link rel="modulepreload" href="./i18n.js">
+  <link rel="preload" href="./tokcandle.wasm" as="fetch" crossorigin>
 </head>
 <body>
   <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
 
   <header class="site-header">
-    <div class="brand">
-      <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
-        <rect x="2" y="2" width="24" height="24" rx="6" fill="currentColor" opacity="0.12"/>
-        <line x1="9" y1="6" x2="9" y2="22" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        <rect x="6" y="10" width="6" height="7" rx="1" fill="currentColor"/>
-        <line x1="19" y1="5" x2="19" y2="23" stroke="var(--accent-alt)" stroke-width="2" stroke-linecap="round"/>
-        <rect x="16" y="8" width="6" height="10" rx="1" fill="var(--accent-alt)"/>
-      </svg>
-      <div>
-        <div class="brand-title-row">
-          <h1 id="main-content" tabindex="-1">Candela · TCS-1 Studio</h1>
-          <span class="version-badge">v1.1.0</span>
+    <div class="header-inner">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+          <line x1="7" y1="3" x2="7" y2="21" stroke="currentColor" stroke-width="1.5"/>
+          <rect x="4" y="8" width="6" height="8" fill="currentColor"/>
+          <line x1="17" y1="2" x2="17" y2="22" stroke="var(--accent)" stroke-width="1.5"/>
+          <rect x="14" y="6" width="6" height="10" fill="var(--accent)"/>
+        </svg>
+        <div>
+          <div class="brand-title-row">
+            <h1 id="main-content" tabindex="-1">Candela Studio</h1>
+            <span class="version-meta">TCS-1 · v1.1.0</span>
+          </div>
+          <p class="subtitle" data-i18n="tagline">Canonical arbitrage-free 1D–4D financial chart tokenization standard</p>
         </div>
-        <p class="subtitle" data-i18n="tagline">1D–4D Canonical Arbitrage-Free Financial Chart Tokenization Standard</p>
       </div>
-    </div>
 
-    <div class="header-controls">
-      <span id="live-pill" class="status-pill" role="status" aria-live="polite">
-        <i class="status-dot" aria-hidden="true"></i>
-        <span id="live-pill-text">WASM Ready</span>
-      </span>
-      <label class="sr-only" for="lang-select">Language</label>
-      <select id="lang-select" aria-label="Language">
-        <option value="en">EN</option>
-        <option value="zh">中文</option>
-        <option value="ja">日本語</option>
-        <option value="es">ES</option>
-        <option value="th">ไทย</option>
-      </select>
+      <div class="header-controls">
+        <span id="live-pill" class="status-indicator" role="status" aria-live="polite">
+          <i class="status-dot" aria-hidden="true"></i>
+          <span id="live-pill-text">WASM ready</span>
+        </span>
+        <label class="sr-only" for="lang-select">Language</label>
+        <select id="lang-select" aria-label="Language">
+          <option value="en">EN</option>
+          <option value="zh">中文</option>
+          <option value="ja">日本語</option>
+          <option value="es">ES</option>
+          <option value="th">ไทย</option>
+        </select>
 
-      <label class="sr-only" for="theme-select">Theme</label>
-      <select id="theme-select" aria-label="Color theme">
-        <option value="system" data-i18n="theme_system">System</option>
-        <option value="light" data-i18n="theme_light">Light</option>
-        <option value="dark" data-i18n="theme_dark">Dark</option>
-      </select>
+        <label class="sr-only" for="theme-select">Theme</label>
+        <select id="theme-select" aria-label="Color theme">
+          <option value="system" data-i18n="theme_system">System</option>
+          <option value="light" data-i18n="theme_light">Light</option>
+          <option value="dark" data-i18n="theme_dark">Dark</option>
+        </select>
 
-      <button type="button" class="btn secondary" command="show-modal" commandfor="export-dialog" data-i18n="btn_export">Export Chart JSON</button>
-      <button type="button" class="btn secondary" command="show-modal" commandfor="csv-dialog" data-i18n="btn_csv">Import CSV</button>
+        <button type="button" class="btn" command="show-modal" commandfor="export-dialog" data-i18n="btn_export">Export JSON</button>
+        <button type="button" class="btn" command="show-modal" commandfor="csv-dialog" data-i18n="btn_csv">Import CSV</button>
+      </div>
     </div>
   </header>
 
   <main class="container">
     <section class="metrics-strip" aria-label="Headline benchmark metrics">
       <div class="metric-card">
-        <span class="metric-label" data-i18n="kpi_arb">Arbitrage Violations</span>
+        <span class="metric-label" data-i18n="kpi_arb">Arbitrage violations</span>
         <strong class="metric-value ok" id="kpi-arb">0.00%</strong>
-        <span class="metric-sub" id="kpi-arb-sub">vs 52–62% BSQ / 53% FSQ</span>
+        <span class="metric-sub" id="kpi-arb-sub">vs BSQ-20b and FSQ proxies</span>
       </div>
       <div class="metric-card">
-        <span class="metric-label" data-i18n="kpi_rmse">T2 RMSE (Live)</span>
+        <span class="metric-label" data-i18n="kpi_rmse">T2 RMSE (live)</span>
         <strong class="metric-value" id="kpi-rmse">—</strong>
-        <span class="metric-sub" id="kpi-rmse-sub">vs BSQ 20b</span>
+        <span class="metric-sub" id="kpi-rmse-sub">vs BSQ-20b proxy</span>
       </div>
       <div class="metric-card">
-        <span class="metric-label" data-i18n="kpi_mse_gain">MSE Improvement</span>
+        <span class="metric-label" data-i18n="kpi_mse_gain">MSE improvement</span>
         <strong class="metric-value accent" id="kpi-gain">—</strong>
         <span class="metric-sub" data-i18n="kpi_weights">0 B neural weights</span>
       </div>
       <div class="metric-card">
-        <span class="metric-label" data-i18n="kpi_backend">Compute Backend</span>
+        <span class="metric-label" data-i18n="kpi_backend">Compute backend</span>
         <strong class="metric-value" id="kpi-backend">WASM</strong>
-        <span class="metric-sub" id="kpi-wasm-size">167 KB binary</span>
+        <span class="metric-sub" id="kpi-wasm-size">167.0 KB binary</span>
       </div>
     </section>
 
     <div class="tabs-root">
-      <div class="tablist scroller" focusgroup="tablist nomemory" aria-label="TCS-1 research studio sections">
-        <button type="button" id="tab-lab" aria-selected="true" focusgroupstart data-i18n="tab_lab">1D–4D Chart Lab</button>
-        <button type="button" id="tab-backtest" aria-selected="false" data-i18n="tab_backtest">Backtest &amp; HAR-RV Forecast</button>
-        <button type="button" id="tab-bench" aria-selected="false" data-i18n="tab_bench">Competitors &amp; Worker Bench</button>
-        <button type="button" id="tab-proofs" aria-selected="false" data-i18n="tab_proofs">Proofs, Polyglot &amp; MCP</button>
+      <div class="tablist scroller" focusgroup="tablist nomemory" aria-label="Candela Studio sections">
+        <button type="button" id="tab-lab" aria-selected="true" focusgroupstart data-i18n="tab_lab">Chart and tokenizer lab</button>
+        <button type="button" id="tab-backtest" aria-selected="false" data-i18n="tab_backtest">Backtest and forecast</button>
+        <button type="button" id="tab-bench" aria-selected="false" data-i18n="tab_bench">Worker benchmark</button>
+        <button type="button" id="tab-proofs" aria-selected="false" data-i18n="tab_proofs">Proofs, skill and MCP</button>
       </div>
 
       <!-- TAB 1: 1D-4D Chart & Tokenizer Lab -->
@@ -93,49 +99,49 @@
             <label for="dim-select">
               <span data-i18n="lbl_dim">Dimension</span>
               <select id="dim-select">
-                <option value="1d">1D Series</option>
-                <option value="2d" selected>2D Chart (12 types)</option>
-                <option value="3d">3D Asset Surface (LW Cov)</option>
-                <option value="4d">4D Timeframe Pyramid</option>
+                <option value="1d">1D series</option>
+                <option value="2d" selected>2D chart (12 types)</option>
+                <option value="3d">3D asset surface (LW cov)</option>
+                <option value="4d">4D timeframe pyramid</option>
               </select>
             </label>
             <label for="regime-select">
-              <span data-i18n="lbl_regime">Market Regime</span>
+              <span data-i18n="lbl_regime">Market regime</span>
               <select id="regime-select">
-                <option value="0" data-i18n="reg_heston">Heston–Merton Equities</option>
-                <option value="1" selected data-i18n="reg_crash">Crypto Flash Crash (-35%)</option>
-                <option value="2" data-i18n="reg_gap">Gap-Heavy Earnings</option>
+                <option value="0" data-i18n="reg_heston">Heston–Merton equities</option>
+                <option value="1" selected data-i18n="reg_crash">Crypto flash crash (-35%)</option>
+                <option value="2" data-i18n="reg_gap">Gap-heavy earnings</option>
               </select>
             </label>
             <label for="chart-select">
-              <span data-i18n="lbl_chart">Chart Type</span>
+              <span data-i18n="lbl_chart">Chart type</span>
               <select id="chart-select">
                 <option value="0">OHLCV</option>
                 <option value="1">Heikin-Ashi</option>
                 <option value="2">Renko</option>
-                <option value="3">Range Bars</option>
+                <option value="3">Range bars</option>
                 <option value="4">Kagi</option>
-                <option value="5">Point &amp; Figure</option>
-                <option value="6">Volume Bars</option>
-                <option value="7">Dollar Bars</option>
-                <option value="8">Tick Bars</option>
-                <option value="9">3-Line Break</option>
-                <option value="10">Imbalance Bars</option>
-                <option value="11">Footprint Delta</option>
+                <option value="5">Point and figure</option>
+                <option value="6">Volume bars</option>
+                <option value="7">Dollar bars</option>
+                <option value="8">Tick bars</option>
+                <option value="9">3-line break</option>
+                <option value="10">Imbalance bars</option>
+                <option value="11">Footprint delta</option>
               </select>
             </label>
             <label for="overlay-select">
-              <span data-i18n="lbl_overlay">Compare Overlay</span>
+              <span data-i18n="lbl_overlay">Compare overlay</span>
               <select id="overlay-select">
                 <option value="t2" selected>TCS-1 T2 (64b)</option>
                 <option value="t1">TCS-1 T0+T1 (32b)</option>
                 <option value="t0">TCS-1 T0 (12b)</option>
-                <option value="bsq">Kronos-BSQ (20b)</option>
-                <option value="chronos">Chronos-Bin (48b)</option>
-                <option value="fsq">FSQ [8,5,5,5] (10b)</option>
-                <option value="revin">Patch RevIN (32b)</option>
-                <option value="kit">KiT Log-Ratio (40b)</option>
-                <option value="lin64">Linear Canon. ±5σ (64b)</option>
+                <option value="bsq">BSQ-20b proxy (20b)</option>
+                <option value="chronos">Mean-scaled bin proxy (48b)</option>
+                <option value="fsq">FSQ [8,5,5,5] proxy (10b)</option>
+                <option value="revin">RevIN-8b proxy (32b)</option>
+                <option value="kit">5D log-ratio proxy (40b)</option>
+                <option value="lin64">Linear canon. ±5σ (64b)</option>
               </select>
             </label>
             <label for="bars-select">
@@ -146,18 +152,30 @@
                 <option value="360">360 bars</option>
               </select>
             </label>
-            <button type="button" id="btn-stream" class="btn secondary" data-i18n="btn_stream">▶ Live Stream</button>
-            <button type="button" id="btn-binance" class="btn live-accent" data-i18n="btn_binance">⚡ Binance Live WSS</button>
-            <button type="button" id="btn-regen" class="btn primary" data-i18n="btn_regen">Regenerate</button>
+            <div class="toolbar-actions">
+              <button type="button" id="btn-stream" class="btn">
+                <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M4.5 3.2L12.2 8L4.5 12.8V3.2Z" stroke-width="1.5" stroke-linejoin="round"/>
+                </svg>
+                <span class="btn-label" data-i18n="btn_stream">Live stream</span>
+              </button>
+              <button type="button" id="btn-binance" class="btn live-accent">
+                <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2 8.5H5L6.8 4L9.2 12L11 8.5H14" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span class="btn-label" data-i18n="btn_binance">Binance live WSS</span>
+              </button>
+              <button type="button" id="btn-regen" class="btn primary" data-i18n="btn_regen">Regenerate</button>
+            </div>
           </div>
 
           <figure class="canvas-card isolated-widget">
             <figcaption class="canvas-header">
-              <span id="chart-status" class="mono small">Hover a candle · Click any candle to inspect KToken64 · Drag in 3D mode to orbit</span>
+              <span id="chart-status" class="mono small">Hover a candle · Click to inspect KToken64 · Drag in 3D mode to orbit</span>
               <div class="legend">
-                <span class="leg-item"><i class="swatch bull"></i> Bull</span>
-                <span class="leg-item"><i class="swatch bear"></i> Bear</span>
-                <span class="leg-item"><i class="swatch overlay"></i> <span id="legend-overlay">T2 close</span></span>
+                <span class="leg-item"><i class="swatch bull" aria-hidden="true"></i> Bull</span>
+                <span class="leg-item"><i class="swatch bear" aria-hidden="true"></i> Bear</span>
+                <span class="leg-item"><i class="swatch overlay" aria-hidden="true"></i> <span id="legend-overlay">T2 close</span></span>
               </div>
             </figcaption>
             <canvas id="candle-canvas" width="1120" height="420" aria-label="Interactive 1D to 4D financial chart canvas"></canvas>
@@ -165,16 +183,16 @@
 
           <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="compare-caption">
             <table id="compare-table">
-              <caption id="compare-caption" data-i18n="cap_compare">Live Worldwide Tokenizer Fidelity Comparison</caption>
+              <caption id="compare-caption" data-i18n="cap_compare">Live tokenizer fidelity comparison</caption>
               <thead>
                 <tr>
                   <th scope="col">Tokenizer</th>
-                  <th scope="col">Bits/Bar</th>
+                  <th scope="col">Bits/bar</th>
                   <th scope="col">RMSE (bps)</th>
                   <th scope="col">MAE (bps)</th>
                   <th scope="col">P99.9 (bps)</th>
-                  <th scope="col">RS Vol Err.</th>
-                  <th scope="col">Arb. Viol.</th>
+                  <th scope="col">RS vol err.</th>
+                  <th scope="col">Arb. viol.</th>
                 </tr>
               </thead>
               <tbody id="compare-tbody"></tbody>
@@ -207,39 +225,44 @@
                 <option value="48">48 bars</option>
               </select>
             </label>
-            <button type="button" id="btn-run-bt" class="btn primary" data-i18n="btn_run_bt">Run Matrix Sweep &amp; HAR-RV Forecast</button>
+            <button type="button" id="btn-run-bt" class="btn primary" data-i18n="btn_run_bt">Run matrix sweep and forecast</button>
           </div>
 
           <section class="metrics-strip" aria-label="Forecast risk metrics">
-            <div class="metric-card"><span class="metric-label">VaR 95% (Horizon)</span><strong class="metric-value" id="fc-var">—</strong></div>
+            <div class="metric-card"><span class="metric-label">VaR 95% (horizon)</span><strong class="metric-value" id="fc-var">—</strong></div>
             <div class="metric-card"><span class="metric-label">CVaR 95% (ES)</span><strong class="metric-value" id="fc-cvar">—</strong></div>
-            <div class="metric-card"><span class="metric-label">HAR-RV Fit R²</span><strong class="metric-value accent" id="fc-r2">—</strong></div>
-            <div class="metric-card"><span class="metric-label">P(Up at H)</span><strong class="metric-value ok" id="fc-pup">—</strong></div>
+            <div class="metric-card"><span class="metric-label">HAR-RV fit R²</span><strong class="metric-value accent" id="fc-r2">—</strong></div>
+            <div class="metric-card"><span class="metric-label">P(up at H)</span><strong class="metric-value ok" id="fc-pup">—</strong></div>
           </section>
 
           <div class="split-grid">
             <figure class="canvas-card isolated-widget">
               <figcaption class="canvas-header">
-                <strong data-i18n="hdr_heatmap">Strategy Sweep Sharpe Heatmap</strong>
+                <span class="canvas-title" data-i18n="hdr_heatmap">Strategy sweep Sharpe heatmap</span>
                 <span id="bt-status" class="mono small">—</span>
               </figcaption>
-              <canvas id="heatmap-canvas" width="540" height="270"></canvas>
+              <canvas id="heatmap-canvas" width="540" height="270" aria-label="Strategy sweep Sharpe heatmap"></canvas>
             </figure>
             <figure class="canvas-card isolated-widget">
               <figcaption class="canvas-header">
-                <strong data-i18n="hdr_forecast">HAR-RV + CTW Fan (P05–P95)</strong>
+                <span class="canvas-title" data-i18n="hdr_forecast">HAR-RV + CTW fan (P05–P95)</span>
                 <span id="fc-status" class="mono small">—</span>
               </figcaption>
-              <canvas id="forecast-canvas" width="540" height="270"></canvas>
+              <canvas id="forecast-canvas" width="540" height="270" aria-label="Probabilistic HAR-RV forecast fan"></canvas>
             </figure>
           </div>
 
           <figure class="canvas-card isolated-widget">
             <figcaption class="canvas-header">
-              <strong data-i18n="hdr_equity">Top Strategy Equity — Raw vs TCS-1 T2 vs BSQ 20b</strong>
-              <span id="eq-status" class="mono small">—</span>
+              <span class="canvas-title" data-i18n="hdr_equity">Top strategy equity (raw vs TCS-1 T2 vs BSQ-20b proxy)</span>
+              <div class="legend">
+                <span class="leg-item"><i class="swatch eq-raw" aria-hidden="true"></i> Raw</span>
+                <span class="leg-item"><i class="swatch eq-t2" aria-hidden="true"></i> TCS-1 T2</span>
+                <span class="leg-item"><i class="swatch eq-bsq" aria-hidden="true"></i> BSQ-20b proxy</span>
+                <span id="eq-status" class="mono small">—</span>
+              </div>
             </figcaption>
-            <canvas id="equity-canvas" width="1120" height="220"></canvas>
+            <canvas id="equity-canvas" width="1120" height="220" aria-label="Top strategy equity comparison chart"></canvas>
           </figure>
         </div>
       </div>
@@ -249,20 +272,20 @@
         <div class="panel-inner">
           <div class="toolbar">
             <label for="bench-n">
-              <span data-i18n="lbl_bench_n">Dataset Size</span>
+              <span data-i18n="lbl_bench_n">Dataset size</span>
               <select id="bench-n">
                 <option value="20000">20,000 bars</option>
                 <option value="100000" selected>100,000 bars</option>
                 <option value="250000">250,000 bars</option>
               </select>
             </label>
-            <button type="button" id="btn-run-bench" class="btn primary" data-i18n="btn_run_bench">Run Worker Benchmark</button>
+            <button type="button" id="btn-run-bench" class="btn primary" data-i18n="btn_run_bench">Run worker benchmark</button>
             <span id="bench-status" class="mono small" role="status" aria-live="polite">Off-thread module Worker · WebGPU compute shader with Rust WASM fallback</span>
           </div>
 
           <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="bench-caption">
             <table id="bench-table">
-              <caption id="bench-caption" data-i18n="cap_bench">In-Browser Compute Results (WebGPU / Rust WASM / Pure JS)</caption>
+              <caption id="bench-caption" data-i18n="cap_bench">In-browser compute results (WebGPU / Rust WASM / Pure JS)</caption>
               <thead>
                 <tr>
                   <th scope="col">Backend</th>
@@ -270,13 +293,13 @@
                   <th scope="col">Bars</th>
                   <th scope="col">Latency (ms)</th>
                   <th scope="col">Throughput</th>
-                  <th scope="col">Arb. Viol.</th>
+                  <th scope="col">Arb. viol.</th>
                 </tr>
               </thead>
               <tbody id="bench-tbody">
                 <tr>
                   <th scope="row">Ready</th>
-                  <td>Click "Run Worker Benchmark"</td>
+                  <td>Click "Run worker benchmark"</td>
                   <td>—</td><td>—</td><td>—</td><td>0.00%</td>
                 </tr>
               </tbody>
@@ -285,27 +308,30 @@
         </div>
       </div>
 
-      <!-- TAB 4: Proofs, Polyglot & MCP -->
+      <!-- TAB 4: Proofs, Skill, Polyglot & MCP -->
       <div role="tabpanel" id="panel-proofs" aria-labelledby="tab-proofs" hidden="until-found">
         <div class="panel-inner prose">
-          <h2>Theorems 1–7, Polyglot Stack &amp; MCP AI Server</h2>
+          <h2>Theorems 1–7, agent skill and MCP server</h2>
           <div class="bit-bar" aria-label="64-bit KToken64 tier layout">
-            <div class="bit-seg t0">T0 · 12b (63..52)<br><small>b[4] g[2] u[2] d[2] dv[2]</small></div>
-            <div class="bit-seg t1">T1 · 20b (51..32)<br><small>b[4] g[4] u[4] d[4] dv[2] ψ[2]</small></div>
-            <div class="bit-seg t2">T2 · 32b (31..0)<br><small>b g u d dv ψ Δτ ι (4b each)</small></div>
+            <div class="bit-seg t0">T0 · 12b (63..52)<small>b[4] g[2] u[2] d[2] dv[2]</small></div>
+            <div class="bit-seg t1">T1 · 20b (51..32)<small>b[4] g[4] u[4] d[4] dv[2] ψ[2]</small></div>
+            <div class="bit-seg t2">T2 · 32b (31..0)<small>b g u d dv ψ Δτ ι (4b each)</small></div>
           </div>
 
           <div class="theorem-grid">
-            <article class="theorem-card"><h3>Thm 1 · Arbitrage-Free Diffeomorphism</h3><p><code>u, d ≥ 0</code> guarantees <code>0 &lt; L ≤ min(O,C) ≤ max(O,C) ≤ H</code> for all 2<sup>64</sup> tokens and exact scale invariance.</p></article>
-            <article class="theorem-card"><h3>Prop 1 · Exact Volatility Identities</h3><p>Rogers–Satchell reduces to <code>u(u+|b|)+d(d+|b|) ≥ 0</code>; Parkinson &amp; Garman–Klass follow identically.</p></article>
-            <article class="theorem-card"><h3>Thm 2 · Heavy-Tail <code>asinh</code> Companding</h3><p>Preserves flash crashes up to ±60σ with bounded relative error instead of ±5σ clipping.</p></article>
-            <article class="theorem-card"><h3>Thm 3 · Gray Prefix Monotonicity</h3><p>MSB→LSB Gray decode yields exact nested intervals <code>I(T2) ⊂ I(T1) ⊂ I(T0)</code>.</p></article>
-            <article class="theorem-card"><h3>Thm 4–5 · 12 Charts &amp; O(1) Streaming</h3><p>12 chart functors map into <code>KToken64</code>; closed-loop updates keep streaming bit-identical to batch.</p></article>
-            <article class="theorem-card"><h3>Thm 6 · Exact Aggregation Monoid</h3><p>Canonical bars compose associatively in log-space matching raw OHLC rollups to <code>&lt;1e-12</code>.</p></article>
-            <article class="theorem-card"><h3>Thm 7 · 3D/4D SPD &amp; Pyramid</h3><p>Ledoit–Wolf shrinkage covariance guarantees SPD Cholesky; 4D pyramid stays sub-4 bps consistent.</p></article>
+            <article class="theorem-card"><h3>Thm 1 · Arbitrage-free diffeomorphism</h3><p><code>u, d ≥ 0</code> guarantees <code>0 &lt; L ≤ min(O,C) ≤ max(O,C) ≤ H</code> for all 2<sup>64</sup> tokens and exact scale invariance.</p></article>
+            <article class="theorem-card"><h3>Prop 1 · Exact volatility identities</h3><p>Rogers–Satchell reduces to <code>u(u+|b|)+d(d+|b|) ≥ 0</code>; Parkinson and Garman–Klass follow identically.</p></article>
+            <article class="theorem-card"><h3>Thm 2 · Heavy-tail <code>asinh</code> companding</h3><p>Preserves flash crashes up to ±60σ with bounded relative error instead of ±5σ clipping.</p></article>
+            <article class="theorem-card"><h3>Thm 3 · Gray prefix monotonicity</h3><p>MSB→LSB Gray decode yields exact nested intervals <code>I(T2) ⊆ I(T1) ⊆ I(T0)</code>.</p></article>
+            <article class="theorem-card"><h3>Thm 4–5 · 12 charts and O(1) streaming</h3><p>12 chart functors map into <code>KToken64</code>; closed-loop updates keep streaming bit-identical to batch.</p></article>
+            <article class="theorem-card"><h3>Thm 6 · Exact aggregation monoid</h3><p>Canonical bars compose associatively in log-space matching raw OHLC rollups to <code>&lt;1e-12</code>.</p></article>
+            <article class="theorem-card"><h3>Thm 7 · 3D/4D SPD and pyramid</h3><p>Ledoit–Wolf shrinkage covariance guarantees SPD Cholesky; 4D pyramid stays sub-4 bps consistent.</p></article>
           </div>
 
-          <h3>MCP Server (Zero-Dependency JSON-RPC 2.0 over stdio)</h3>
+          <h3>Universal agent skill</h3>
+          <pre><code>npx skills add johnnyduo/candela</code></pre>
+
+          <h3>MCP server (zero-dependency JSON-RPC 2.0 over stdio)</h3>
           <pre><code>{
   "mcpServers": {
     "candela": {
@@ -316,11 +342,11 @@
 }</code></pre>
           <p class="small">8 tools: <code>tcs_encode_candles</code>, <code>tcs_decode_tokens</code>, <code>tcs_convert_chart</code>, <code>tcs_aggregate_timeframe</code>, <code>tcs_forecast_probabilistic</code>, <code>tcs_backtest_matrix</code>, <code>tcs_inspect_token</code>, <code>tcs_benchmark_competitors</code>.</p>
 
-          <h3>Polyglot Quickstart (Rust · C11 · C++20 · Go · Python · TS/WASM · Julia)</h3>
-          <pre><code># Streaming CLI (O(1) RAM stdin -> stdout)
+          <h3>Polyglot quickstart (Rust · C11 · C++20 · Go · Python · TS/WASM · Julia)</h3>
+          <pre><code># Streaming CLI (O(1) RAM stdin to stdout)
 tokcandle stream-encode &lt; bars.csv | tokcandle stream-decode --tier 2
 
-# Open-Source Charting Export (Lightweight Charts / ECharts / Plotly / uPlot / Highcharts)
+# Open-source charting export (Lightweight Charts / ECharts / Plotly / uPlot / Highcharts)
 tokcandle export bars.csv --format echarts</code></pre>
         </div>
       </div>
@@ -328,7 +354,7 @@ tokcandle export bars.csv --format echarts</code></pre>
   </main>
 
   <footer class="site-footer">
-    <span>Candela · TCS-1 v1.1.0 · Apache-2.0 · Zero Dependencies</span>
+    <span>Candela · TCS-1 v1.1.0 · Apache-2.0</span>
     <span class="mono">skills/candela/SKILL.md · docs/SPEC-TCS1.md · mcp/server.mjs</span>
   </footer>
 
@@ -336,8 +362,8 @@ tokcandle export bars.csv --format echarts</code></pre>
   <dialog id="inspector-dialog" closedby="any" aria-labelledby="inspector-title">
     <div class="dialog-inner">
       <div class="dialog-header">
-        <h1 id="inspector-title">KToken64 Inspector</h1>
-        <button type="button" class="btn secondary" command="close" commandfor="inspector-dialog">Close</button>
+        <h1 id="inspector-title">KToken64 inspector</h1>
+        <button type="button" class="btn" command="close" commandfor="inspector-dialog">Close</button>
       </div>
       <div id="inspector-body" class="inspector-body"></div>
     </div>
@@ -347,12 +373,12 @@ tokcandle export bars.csv --format echarts</code></pre>
   <dialog id="export-dialog" closedby="any" aria-labelledby="export-title">
     <div class="dialog-inner">
       <div class="dialog-header">
-        <h1 id="export-title">Export to Open-Source Charting Tools</h1>
-        <button type="button" class="btn secondary" command="close" commandfor="export-dialog">Close</button>
+        <h1 id="export-title">Export chart JSON</h1>
+        <button type="button" class="btn" command="close" commandfor="export-dialog">Close</button>
       </div>
       <div class="toolbar compact">
         <label for="export-format">
-          <span>Target Library</span>
+          <span>Target library</span>
           <select id="export-format">
             <option value="lightweight-charts">TradingView Lightweight Charts</option>
             <option value="echarts">Apache ECharts ([t,O,C,L,H,V])</option>
@@ -362,7 +388,7 @@ tokcandle export bars.csv --format echarts</code></pre>
           </select>
         </label>
         <button type="button" id="btn-copy-export" class="btn primary">Copy JSON</button>
-        <button type="button" id="btn-dl-export" class="btn secondary">Download .json</button>
+        <button type="button" id="btn-dl-export" class="btn">Download .json</button>
       </div>
       <textarea id="export-preview" rows="10" readonly aria-label="Exported chart JSON preview"></textarea>
     </div>
@@ -373,12 +399,13 @@ tokcandle export bars.csv --format echarts</code></pre>
     <div class="dialog-inner">
       <div class="dialog-header">
         <h1 id="csv-title" data-i18n="csv_title">Import OHLCV CSV</h1>
-        <button type="button" class="btn secondary" command="close" commandfor="csv-dialog">Close</button>
+        <button type="button" class="btn" command="close" commandfor="csv-dialog">Close</button>
       </div>
-      <label for="csv-textarea" class="small">Paste rows formatted as <code>open,high,low,close,volume[,amount]</code>:</label>
+      <label for="csv-textarea" class="small">Paste at least 4 rows formatted as <code>open,high,low,close,volume[,amount]</code>:</label>
       <textarea id="csv-textarea" rows="8" placeholder="open,high,low,close,volume&#10;100.0,102.5,99.4,101.8,14200&#10;101.8,104.0,101.1,103.6,18900"></textarea>
+      <p id="csv-error" class="form-error" role="alert" hidden></p>
       <div class="dialog-actions">
-        <button type="button" class="btn secondary" command="close" commandfor="csv-dialog">Cancel</button>
+        <button type="button" class="btn" command="close" commandfor="csv-dialog">Cancel</button>
         <button type="button" id="btn-apply-csv" class="btn primary">Tokenize CSV</button>
       </div>
     </div>

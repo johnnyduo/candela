@@ -15,9 +15,19 @@ let queue = Promise.resolve();
 async function ensureWasm() {
   if (wasmExports) return wasmExports;
   const res = await fetch(new URL('./tokcandle.wasm', import.meta.url));
-  const bytes = await res.arrayBuffer();
-  const { instance } = await WebAssembly.instantiate(bytes, {});
-  wasmExports = instance.exports;
+  let instantiated;
+  if (typeof WebAssembly.instantiateStreaming === 'function') {
+    try {
+      instantiated = await WebAssembly.instantiateStreaming(res.clone(), {});
+    } catch {
+      const bytes = await res.arrayBuffer();
+      instantiated = await WebAssembly.instantiate(bytes, {});
+    }
+  } else {
+    const bytes = await res.arrayBuffer();
+    instantiated = await WebAssembly.instantiate(bytes, {});
+  }
+  wasmExports = instantiated.instance.exports;
   return wasmExports;
 }
 
