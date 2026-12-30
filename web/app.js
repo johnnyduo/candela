@@ -83,6 +83,7 @@ let activeBars = new Float64Array(0);
 let activeTokens = new BigUint64Array(0);
 let activeAnchor = new Float64Array(3);
 let decoded = {};
+let lastFidelityRows = [];
 let hoverIndex = -1;
 let hoverYPrice = null;
 let customBars = null;
@@ -447,6 +448,7 @@ function recomputeAndRender(regenerate = false) {
     ['BSQ-20b proxy', '20b', wasm.evaluateFidelity(activeBars, decoded.bsq), false],
     ['FSQ [8,5,5,5] proxy', '10b', wasm.evaluateFidelity(activeBars, decoded.fsq), false],
   ];
+  lastFidelityRows = rows;
   const r2 = rows[2][2], rb = rows[7][2];
   document.getElementById('kpi-arb').textContent = `${(r2[7] * 100).toFixed(2)}%`;
   document.getElementById('kpi-arb-sub').textContent = `vs ${(rb[7] * 100).toFixed(1)}% BSQ-20b · ${(rows[8][2][7] * 100).toFixed(1)}% FSQ proxy`;
@@ -466,12 +468,183 @@ function recomputeAndRender(regenerate = false) {
       <td>${r[0].toFixed(r[0] < 1 ? 4 : 2)}</td>
       <td>${r[1].toFixed(r[1] < 1 ? 4 : 2)}</td>
       <td>${r[3].toFixed(2)}</td>
+      <td>${r[4].toFixed(r[4] < 1 ? 3 : 2)}</td>
+      <td>${r[5].toFixed(r[5] < 0.1 ? 4 : 2)}%</td>
       <td>${r[6].toFixed(r[6] < 0.1 ? 4 : 2)}%</td>
       <td>${arbHtml}</td>
     </tr>`;
   }).join('');
 
+  updateCalcStrip(hoverIndex >= 0 && hoverIndex < activeTokens.length ? hoverIndex : activeTokens.length - 1);
   renderActiveDim();
+}
+
+function updateCalcStrip(idx) {
+  if (!wasm || !activeTokens.length || idx < 0 || idx >= activeTokens.length) return;
+  const b = idx * 6;
+  const o = activeBars[b], h = activeBars[b + 1], l = activeBars[b + 2], c = activeBars[b + 3];
+  const tok = activeTokens[idx];
+  const t0 = (tok >> 52n) & 0xfffn;
+  const t1 = (tok >> 32n) & 0xfffffn;
+  const t2 = tok & 0xffffffffn;
+  const cb = wasm.unpackTokenInfo(tok, 0.01, 2);
+
+  // Exact raw vs canonical Rogers-Satchell identity (Proposition 1)
+  const bLog = Math.log(c / o);
+  const uLog = Math.max(0, Math.log(h / Math.max(o, c)));
+  const dLog = Math.max(0, Math.log(Math.min(o, c) / l));
+  const rsRaw = Math.log(h / c) * Math.log(h / o) + Math.log(l / c) * Math.log(l / o);
+  const rsCanon = uLog * (uLog + Math.abs(bLog)) + dLog * (dLog + Math.abs(bLog));
+  const rsDiff = Math.abs(rsRaw - rsCanon);
+
+  const errBps = (arr) => (arr && arr.length > b + 3 && arr[b + 3] > 0 && c > 0)
+    ? Math.abs(Math.log(arr[b + 3] / c)) * 10000
+    : 0;
+  const eT0 = errBps(decoded.t0);
+  const eT1 = errBps(decoded.t1);
+  const eT2 = errBps(decoded.t2);
+  const eBsq = errBps(decoded.bsq);
+  const eFsq = errBps(decoded.fsq);
+
+  document.getElementById('calc-bar-id').textContent = `bar #${idx}`;
+  document.getElementById('calc-canon').textContent = `g=${cb[0].toFixed(4)} b=${cb[1].toFixed(4)}`;
+  document.getElementById('calc-wicks').textContent = `u=${cb[2].toFixed(4)} d=${cb[3].toFixed(4)} Δv=${cb[4].toFixed(3)} ψ=${cb[5].toFixed(2)}`;
+  document.getElementById('calc-rs').textContent = `RS=${(rsRaw * 1e4).toFixed(3)}e-4`;
+  document.getElementById('calc-vol-diff').textContent = `|RS_raw − RS_canon| = ${rsDiff.toExponential(2)}`;
+  document.getElementById('calc-hex').textContent = `0x${tok.toString(16).padStart(16, '0')}`;
+  document.getElementById('calc-tiers').textContent = `T0:${t0.toString(16).padStart(3, '0')} | T1:${t1.toString(16).padStart(5, '0')} | T2:${t2.toString(16).padStart(8, '0')}`;
+  document.getElementById('calc-err-ladder').textContent = `${eT0.toFixed(1)} → ${eT1.toFixed(2)} → ${eT2.toFixed(3)} bps`;
+  document.getElementById('calc-err-vs').textContent = `BSQ-20b: ${eBsq.toFixed(1)} · FSQ: ${eFsq.toFixed(1)} bps`;
+}
+
+function drawRmseComparison(rows) {
+  const c = document.getElementById('rmse-bar-canvas');
+  if (!c || !rows.length) return;
+  const { ctx, w, h } = prepareCanvas(c, 540, 240);
+  const bg = cssVar('--surface'), text = cssVar('--text'), muted = cssVar('--muted');
+  const accent = cssVar('--accent'), border = cssVar('--border');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const sorted = [...rows].sort((a, b) => a[2][0] - b[2][0]);
+  const maxLog = Math.max(0.5, ...sorted.map((r) => Math.log10(1 + Math.max(0, r[2][0]))));
+  const padL = 166, padR = 76, padT = 12, padB = 12;
+  const barAreaW = w - padL - padR;
+  const rowH = (h - padT - padB) / sorted.length;
+
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT);
+  ctx.lineTo(padL, h - padB);
+  ctx.stroke();
+
+  sorted.forEach(([name, , rep, hl], i) => {
+    const val = Math.max(0, rep[0]);
+    const frac = Math.log10(1 + val) / maxLog;
+    const bw = Math.max(3, frac * barAreaW);
+    const y = padT + i * rowH;
+    const bh = Math.max(8, rowH - 8);
+
+    ctx.fillStyle = hl ? text : muted;
+    ctx.font = `${hl ? 600 : 400} 11px ui-sans-serif, system-ui, sans-serif`;
+    ctx.textAlign = 'right';
+    const shortName = name.length > 22 ? name.slice(0, 21) + '…' : name;
+    ctx.fillText(shortName, padL - 10, y + rowH * 0.5 + 3.5);
+
+    ctx.fillStyle = hl ? accent : muted;
+    ctx.globalAlpha = hl ? 1 : 0.45;
+    ctx.fillRect(padL + 1, y + (rowH - bh) * 0.5, bw, bh);
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = hl ? accent : text;
+    ctx.font = `${hl ? 600 : 400} 10.5px ui-monospace, monospace`;
+    ctx.textAlign = 'left';
+    ctx.fillText(`${val < 1 ? val.toFixed(3) : val.toFixed(1)} bps`, padL + bw + 8, y + rowH * 0.5 + 3.5);
+  });
+}
+
+function drawResidualChart() {
+  const c = document.getElementById('residual-canvas');
+  if (!c || !activeBars.length || !decoded.t2) return;
+  const { ctx, w, h } = prepareCanvas(c, 540, 240);
+  const bg = cssVar('--surface'), border = cssVar('--border'), muted = cssVar('--muted');
+  const accent = cssVar('--accent'), overlay = cssVar('--overlay');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const overlayKey = document.getElementById('overlay-select').value;
+  const overlayArr = decoded[overlayKey] || decoded.bsq;
+  const overlayName = document.getElementById('overlay-select').selectedOptions?.[0]?.textContent?.replace(/\s*\(.*\)$/, '') ?? overlayKey.toUpperCase();
+  const legEl = document.getElementById('residual-legend-overlay');
+  if (legEl) legEl.textContent = overlayName;
+
+  const total = (activeBars.length / 6) | 0;
+  const count = Math.min(total, Number(document.getElementById('bars-select').value));
+  const start = Math.max(0, total - count);
+
+  const t2Err = new Float64Array(count);
+  const ovErr = new Float64Array(count);
+  let maxErr = 1;
+  for (let j = 0; j < count; j++) {
+    const idx = start + j;
+    const rawC = activeBars[idx * 6 + 3];
+    const e2 = rawC > 0 && decoded.t2[idx * 6 + 3] > 0 ? Math.abs(Math.log(decoded.t2[idx * 6 + 3] / rawC)) * 10000 : 0;
+    const eo = rawC > 0 && overlayArr[idx * 6 + 3] > 0 ? Math.abs(Math.log(overlayArr[idx * 6 + 3] / rawC)) * 10000 : 0;
+    t2Err[j] = e2;
+    ovErr[j] = eo;
+    if (e2 > maxErr) maxErr = e2;
+    if (eo > maxErr) maxErr = eo;
+  }
+
+  const padL = 52, padR = 12, padT = 16, padB = 22;
+  const pw = w - padL - padR, ph = h - padT - padB;
+  const xOf = (j) => padL + (j / Math.max(1, count - 1)) * pw;
+  const yOf = (v) => padT + (1 - Math.min(1, v / maxErr)) * ph;
+
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 0.8;
+  ctx.setLineDash([2, 4]);
+  ctx.font = '10.5px ui-monospace, monospace';
+  ctx.fillStyle = muted;
+  ctx.textAlign = 'right';
+  for (let g = 0; g <= 3; g++) {
+    const val = (g / 3) * maxErr;
+    const y = yOf(val);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillText(val >= 100 ? val.toFixed(0) : val.toFixed(1), padL - 6, y + 3.5);
+  }
+  ctx.setLineDash([]);
+
+  // Overlay error trace
+  ctx.strokeStyle = overlay;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (let j = 0; j < count; j++) {
+    if (j === 0) ctx.moveTo(xOf(j), yOf(ovErr[j]));
+    else ctx.lineTo(xOf(j), yOf(ovErr[j]));
+  }
+  ctx.stroke();
+
+  // TCS-1 T2 error trace
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let j = 0; j < count; j++) {
+    if (j === 0) ctx.moveTo(xOf(j), yOf(t2Err[j]));
+    else ctx.lineTo(xOf(j), yOf(t2Err[j]));
+  }
+  ctx.stroke();
+
+  // Highlight hovered bar marker
+  if (hoverIndex >= start && hoverIndex < start + count) {
+    const j = hoverIndex - start;
+    const x = xOf(j);
+    ctx.strokeStyle = muted;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
+    ctx.setLineDash([]);
+  }
 }
 
 function renderActiveDim() {
@@ -480,6 +653,8 @@ function renderActiveDim() {
   else if (dim === '2d') draw2D();
   else if (dim === '3d') draw3D();
   else draw4D();
+  if (lastFidelityRows.length) drawRmseComparison(lastFidelityRows);
+  drawResidualChart();
 }
 
 function draw1D() {
@@ -700,7 +875,9 @@ window.addEventListener('pointerup', () => { dragging = false; });
 canvas.addEventListener('pointerleave', () => {
   if (document.getElementById('dim-select').value === '2d' && hoverIndex !== -1) {
     hoverIndex = -1;
+    updateCalcStrip(activeTokens.length - 1);
     draw2D();
+    drawResidualChart();
   }
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -730,7 +907,9 @@ canvas.addEventListener('pointermove', (e) => {
       const nextIdx = start + j;
       if (nextIdx !== hoverIndex) {
         hoverIndex = nextIdx;
+        updateCalcStrip(hoverIndex);
         draw2D();
+        drawResidualChart();
       }
     }
   });
@@ -796,8 +975,37 @@ async function runBacktestAndForecast() {
   const eqRaw = wasm.equityCurve(activeBars, bestIdx % 4, 8, 32, 1.0, cost);
   const eqTcs = wasm.equityCurve(decoded.t2, bestIdx % 4, 8, 32, 1.0, cost);
   const eqBsq = wasm.equityCurve(decoded.bsq, bestIdx % 4, 8, 32, 1.0, cost);
-  document.getElementById('eq-status').textContent = `Best Sharpe=${bestSh.toFixed(2)} · Raw=${eqRaw[eqRaw.length - 1].toFixed(3)}x`;
+  document.getElementById('eq-status').textContent = `MA(8,32) raw=${eqRaw[eqRaw.length - 1].toFixed(3)}x`;
   drawEquity(eqRaw, eqTcs, eqBsq);
+
+  await yieldToMain();
+
+  const resBsq = wasm.backtestSweep(decoded.bsq, strats, cost);
+  const invBody = document.getElementById('invariance-tbody');
+  if (invBody) {
+    const pick = (arr) => arr.slice(bestIdx * 9, bestIdx * 9 + 9);
+    const mRaw = pick(resRaw), mTcs = pick(resTcs), mBsq = pick(resBsq);
+    const fmtRow = (label, m, hl) => {
+      const dSh = Math.abs(m[2] - mRaw[2]);
+      const dCls = dSh < 0.02 ? 'badge-ok' : 'badge-warn';
+      return `
+      <tr class="${hl ? 'row-highlight' : ''}">
+        <th scope="row">${label}</th>
+        <td>${m[2].toFixed(3)}</td>
+        <td>${m[3].toFixed(3)}</td>
+        <td>${(m[5] * 100).toFixed(2)}%</td>
+        <td>${(m[6] * 100).toFixed(1)}%</td>
+        <td>${m[7].toFixed(2)}</td>
+        <td>${m[8].toFixed(3)}×</td>
+        <td><span class="${dCls}">${dSh.toFixed(4)}</span></td>
+      </tr>`;
+    };
+    invBody.innerHTML = [
+      fmtRow('Raw OHLCV', mRaw, false),
+      fmtRow('TCS-1 T2 (64b)', mTcs, true),
+      fmtRow('BSQ-20b proxy', mBsq, false),
+    ].join('');
+  }
 
   await yieldToMain();
 

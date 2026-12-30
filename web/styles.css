@@ -34,6 +34,7 @@
   --bit-t0-fg-light: #ffffff;
   --scroll-track-light: #efece5;
   --scroll-thumb-light: #8d919a;
+  --select-chevron-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%235a5e66' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --modal-shadow-light: 0 20px 48px -16px rgb(17 18 20 / 0.22);
 
   /* Dark ramp: matte archival obsidian */
@@ -56,6 +57,7 @@
   --bit-t0-fg-dark: #0d0e11;
   --scroll-track-dark: #14161b;
   --scroll-thumb-dark: #5a5e66;
+  --select-chevron-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%238d919a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --modal-shadow-dark: 0 24px 56px -16px rgb(0 0 0 / 0.65);
 
   --bg: var(--bg-light);
@@ -77,6 +79,7 @@
   --bit-t0-fg: var(--bit-t0-fg-light);
   --scrollbar-track: var(--scroll-track-light);
   --scrollbar-thumb: var(--scroll-thumb-light);
+  --select-chevron: var(--select-chevron-light);
   --modal-shadow: var(--modal-shadow-light);
 
   @media (prefers-color-scheme: dark) {
@@ -99,6 +102,7 @@
     --bit-t0-fg: var(--bit-t0-fg-dark);
     --scrollbar-track: var(--scroll-track-dark);
     --scrollbar-thumb: var(--scroll-thumb-dark);
+    --select-chevron: var(--select-chevron-dark);
     --modal-shadow: var(--modal-shadow-dark);
   }
 
@@ -129,6 +133,7 @@
   --bit-t0-fg: var(--bit-t0-fg-light);
   --scrollbar-track: var(--scroll-track-light);
   --scrollbar-thumb: var(--scroll-thumb-light);
+  --select-chevron: var(--select-chevron-light);
   --modal-shadow: var(--modal-shadow-light);
 }
 
@@ -153,6 +158,7 @@
   --bit-t0-fg: var(--bit-t0-fg-dark);
   --scrollbar-track: var(--scroll-track-dark);
   --scrollbar-thumb: var(--scroll-thumb-dark);
+  --select-chevron: var(--select-chevron-dark);
   --modal-shadow: var(--modal-shadow-dark);
 }
 
@@ -392,9 +398,104 @@ select, input[type="number"], textarea, .btn {
 
 select, input[type="number"], textarea {
   color: var(--text);
-  background: var(--surface);
-  padding: 0 8px;
-  transition: border-color 0.14s var(--ease);
+  background-color: var(--surface);
+  padding: 0 12px;
+  transition: border-color 0.14s var(--ease), background-color 0.14s var(--ease);
+}
+
+/* Deep cross-browser <select> chevron + spacing fix */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-block: 0;
+  padding-inline: 12px 34px;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+select:dir(rtl) {
+  background-position: left 10px center;
+}
+
+select:hover {
+  background-color: var(--surface2);
+}
+
+#lang-select { min-inline-size: 76px; }
+#theme-select { min-inline-size: 100px; }
+
+/* Progressive enhancement: Customizable <select> (Modern Web Guidance) */
+@supports (appearance: base-select) {
+  select,
+  select::picker(select) {
+    appearance: base-select;
+  }
+
+  select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-inline: 12px;
+    background-image: none;
+  }
+
+  select::picker-icon {
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 14px;
+    block-size: 14px;
+    flex: none;
+    transition: rotate 0.14s var(--ease);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    select:open::picker-icon {
+      rotate: 180deg;
+    }
+  }
+
+  select::picker(select) {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px;
+    margin-block: 4px;
+    box-shadow: var(--modal-shadow);
+    min-inline-size: anchor-size(width);
+  }
+
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 4px;
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  select option:hover,
+  select option:focus-visible {
+    background: var(--surface2);
+    outline: none;
+  }
+
+  select option:checked {
+    font-weight: 500;
+  }
+
+  select option::checkmark {
+    color: var(--accent);
+  }
 }
 
 select:hover, input[type="number"]:hover {
@@ -578,12 +679,12 @@ textarea {
 }
 
 .toolbar label select {
-  max-inline-size: 210px;
+  min-inline-size: 104px;
 }
 
 @media (max-width: 760px) {
   .toolbar label select {
-    max-inline-size: 100%;
+    inline-size: 100%;
   }
 }
 
@@ -636,6 +737,72 @@ canvas {
 .swatch.eq-raw { background: var(--text); height: 2px; }
 .swatch.eq-t2 { background: var(--accent); height: 2px; }
 .swatch.eq-bsq { background: transparent; height: 0; border-block-start: 2px dashed var(--bear); }
+
+/* Live canonical calculation strip (4-stage Swiss hairline ledger) */
+.calc-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+@media (max-width: 960px) {
+  .calc-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 540px) {
+  .calc-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+.calc-cell {
+  background: var(--surface);
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.calc-step {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.calc-main {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.calc-main.ok { color: var(--bull); }
+.calc-main.accent { color: var(--accent); }
+
+.calc-meta {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.comparison-charts {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 280px;
+}
 
 .split-grid {
   display: grid;
@@ -766,8 +933,17 @@ td {
   #compare-table td:nth-child(3)::before { content: "RMSE (bps): "; }
   #compare-table td:nth-child(4)::before { content: "MAE (bps): "; }
   #compare-table td:nth-child(5)::before { content: "P99.9 (bps): "; }
-  #compare-table td:nth-child(6)::before { content: "RS vol err.: "; }
-  #compare-table td:nth-child(7)::before { content: "Arb. viol.: "; }
+  #compare-table td:nth-child(6)::before { content: "Max (bps): "; }
+  #compare-table td:nth-child(7)::before { content: "GK vol err.: "; }
+  #compare-table td:nth-child(8)::before { content: "RS vol err.: "; }
+  #compare-table td:nth-child(9)::before { content: "Arb. viol.: "; }
+  #invariance-table td:nth-child(2)::before { content: "Sharpe: "; }
+  #invariance-table td:nth-child(3)::before { content: "Sortino: "; }
+  #invariance-table td:nth-child(4)::before { content: "Max DD: "; }
+  #invariance-table td:nth-child(5)::before { content: "Win rate: "; }
+  #invariance-table td:nth-child(6)::before { content: "Turnover: "; }
+  #invariance-table td:nth-child(7)::before { content: "Final equity: "; }
+  #invariance-table td:nth-child(8)::before { content: "|ΔSharpe|: "; }
   #bench-table td:nth-child(2)::before { content: "Workload: "; }
   #bench-table td:nth-child(3)::before { content: "Bars: "; }
   #bench-table td:nth-child(4)::before { content: "Latency (ms): "; }
@@ -1005,6 +1181,8 @@ dialog:modal {
 @media (forced-colors: active) {
   .metrics-strip,
   .metric-card,
+  .calc-strip,
+  .calc-cell,
   .canvas-card,
   .toolbar,
   .table-wrapper,
@@ -1013,6 +1191,11 @@ dialog:modal {
   .status-indicator,
   dialog:modal {
     border: 1px solid CanvasText;
+  }
+  select {
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: 12px;
   }
   .tablist button[aria-selected="true"]::after { border-block-end-color: Highlight; }
   tbody tr.row-highlight th { box-shadow: inset 3px 0 0 Highlight; }

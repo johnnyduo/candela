@@ -181,6 +181,49 @@
             <canvas id="candle-canvas" width="1120" height="420" aria-label="Interactive 1D to 4D financial chart canvas"></canvas>
           </figure>
 
+          <section class="calc-strip" aria-label="Live canonical calculation breakdown">
+            <div class="calc-cell">
+              <span class="calc-step">Canonical log-space (Thm 1) · <span id="calc-bar-id">latest bar</span></span>
+              <strong class="calc-main" id="calc-canon">—</strong>
+              <span class="calc-meta" id="calc-wicks">u / d ≥ 0 · Δv / ψ</span>
+            </div>
+            <div class="calc-cell">
+              <span class="calc-step">Exact volatility (Prop 1)</span>
+              <strong class="calc-main ok" id="calc-rs">—</strong>
+              <span class="calc-meta" id="calc-vol-diff">RS raw vs canonical diff</span>
+            </div>
+            <div class="calc-cell">
+              <span class="calc-step">KToken64 layout (Thm 2–3)</span>
+              <strong class="calc-main accent" id="calc-hex">—</strong>
+              <span class="calc-meta" id="calc-tiers">T0 | T1 | T2</span>
+            </div>
+            <div class="calc-cell">
+              <span class="calc-step">Bar close error ladder</span>
+              <strong class="calc-main" id="calc-err-ladder">—</strong>
+              <span class="calc-meta" id="calc-err-vs">vs BSQ-20b / FSQ proxies</span>
+            </div>
+          </section>
+
+          <div class="split-grid comparison-charts">
+            <figure class="canvas-card isolated-widget">
+              <figcaption class="canvas-header">
+                <span class="canvas-title" data-i18n="hdr_rmse_chart">RMSE comparison (log-scale bps)</span>
+                <span class="mono small">Lower is better</span>
+              </figcaption>
+              <canvas id="rmse-bar-canvas" width="540" height="240" aria-label="Log-scale RMSE tokenizer comparison bar chart"></canvas>
+            </figure>
+            <figure class="canvas-card isolated-widget">
+              <figcaption class="canvas-header">
+                <span class="canvas-title" data-i18n="hdr_residual_chart">Per-bar close residual (bps)</span>
+                <div class="legend">
+                  <span class="leg-item"><i class="swatch eq-t2" aria-hidden="true"></i> TCS-1 T2</span>
+                  <span class="leg-item"><i class="swatch overlay" aria-hidden="true"></i> <span id="residual-legend-overlay">Overlay</span></span>
+                </div>
+              </figcaption>
+              <canvas id="residual-canvas" width="540" height="240" aria-label="Per-bar reconstruction close residual chart in basis points"></canvas>
+            </figure>
+          </div>
+
           <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="compare-caption">
             <table id="compare-table">
               <caption id="compare-caption" data-i18n="cap_compare">Live tokenizer fidelity comparison</caption>
@@ -191,6 +234,8 @@
                   <th scope="col">RMSE (bps)</th>
                   <th scope="col">MAE (bps)</th>
                   <th scope="col">P99.9 (bps)</th>
+                  <th scope="col">Max (bps)</th>
+                  <th scope="col">GK vol err.</th>
                   <th scope="col">RS vol err.</th>
                   <th scope="col">Arb. viol.</th>
                 </tr>
@@ -264,6 +309,25 @@
             </figcaption>
             <canvas id="equity-canvas" width="1120" height="220" aria-label="Top strategy equity comparison chart"></canvas>
           </figure>
+
+          <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="invariance-caption">
+            <table id="invariance-table">
+              <caption id="invariance-caption" data-i18n="cap_invariance">Top strategy backtest invariance (raw vs TCS-1 T2 vs BSQ-20b proxy)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Input series</th>
+                  <th scope="col">Sharpe</th>
+                  <th scope="col">Sortino</th>
+                  <th scope="col">Max DD</th>
+                  <th scope="col">Win rate</th>
+                  <th scope="col">Turnover</th>
+                  <th scope="col">Final equity</th>
+                  <th scope="col">|ΔSharpe|</th>
+                </tr>
+              </thead>
+              <tbody id="invariance-tbody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
