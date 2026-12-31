@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+title: "Candela (TCS-1): A Weightless, Arbitrage-Free, Multi-Resolution Tokenization Standard for 1D-4D Financial Charts"
+message: "If you use Candela (TCS-1) in research or production, please cite this work using the metadata below."
+type: software
+authors:
+  - family-names: "Poonchattakarn"
+    given-names: "Chonlarnatt"
+    orcid: "https://orcid.org/0009-0008-8968-2541"
+version: "1.1.0"
+date-released: "2026-12-31"
+license: "Apache-2.0"
+doi: "10.5281/zenodo.25840264"
+url: "https://doi.org/10.5281/zenodo.25840264"
+repository-code: "https://github.com/johnnyduo/candela"
+keywords:
+  - quantitative-finance
+  - computational-finance
+  - financial-time-series
+  - candlestick-tokenization
+  - ohlcv
+  - arbitrage-free
+  - webassembly
+  - backtesting
+  - tcs-1
+preferred-citation:
+  type: generic
+  authors:
+    - family-names: "Poonchattakarn"
+      given-names: "Chonlarnatt"
+      orcid: "https://orcid.org/0009-0008-8968-2541"
+  title: "Candela (TCS-1): A Weightless, Arbitrage-Free, Multi-Resolution Tokenization Standard for 1D-4D Financial Charts"
+  year: 2026
+  publisher:
+    name: "Zenodo"
+  doi: "10.5281/zenodo.25840264"
+  url: "https://doi.org/10.5281/zenodo.25840264"

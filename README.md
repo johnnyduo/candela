@@ -16,6 +16,7 @@
 
 <p>
   <a href="https://johnnyduo.github.io/candela/"><img alt="Live Demo: Candela Studio" src="https://img.shields.io/badge/demo-Web%20Studio-C83E2B.svg" /></a>
+  <a href="https://doi.org/10.5281/zenodo.25840264"><img alt="DOI: 10.5281/zenodo.25840264" src="https://zenodo.org/badge/DOI/10.5281/zenodo.25840264.svg" /></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-111214.svg" /></a>
   <img alt="Neural Weights: 0 Bytes" src="https://img.shields.io/badge/weights-0%20B-C83E2B.svg" />
   <img alt="Arbitrage Violations: 0.00%" src="https://img.shields.io/badge/arb.%20violations-0.00%25-111214.svg" />
@@ -27,7 +28,7 @@
 
 **Languages:** **English** · [中文](docs/README.zh-CN.md) · [日本語](docs/README.ja.md) · [Español](docs/README.es.md) · [ภาษาไทย](docs/README.th.md)
 
-[Live Demo](https://johnnyduo.github.io/candela/) · [AI Agent Skill &amp; MCP](#install-as-an-ai-agent-skill) · [Quick Start](#quick-start) · [Binance Results](#real-binance-exchange--live-websocket-benchmark) · [12 Charts](#12-chart-types-on-real-binance-btcusdt-1m) · [Synthetic Benchmarks](#controlled-synthetic-shock-regimes--throughput) · [Math Core](#mathematical-core) · [Spec](docs/SPEC-TCS1.md)
+[Live Demo](https://johnnyduo.github.io/candela/) · [Preprint (DOI)](https://doi.org/10.5281/zenodo.25840264) · [AI Agent Skill &amp; MCP](#install-as-an-ai-agent-skill) · [Quick Start](#quick-start) · [Binance Results](#real-binance-exchange--live-websocket-benchmark) · [12 Charts](#12-chart-types-on-real-binance-btcusdt-1m) · [Synthetic Benchmarks](#controlled-synthetic-shock-regimes--throughput) · [Math Core](#mathematical-core) · [Spec](docs/SPEC-TCS1.md) · [Citation](#citation)
 
 </div>
 
@@ -376,6 +377,22 @@ mcp/                  Zero-dep MCP JSON-RPC 2.0 server (8 tools, 2 resources, 2 
 web/                  Interactive 1D–4D Web Studio (WebGPU/WASM, 5 locales, opt-in Binance Live WSS)
 benchmarks/           Synthetic + real Binance REST/WSS scripts & SHA-256-locked CSV snapshots
 docs/                 SPEC-TCS1.md, dual-theme hero PNGs, SVG charts, localized READMEs (zh-CN, ja, es, th)
+```
+
+## Citation
+
+If you use **Candela (TCS-1)** in research, benchmarks, or production pipelines, please cite the Zenodo preprint:
+
+```bibtex
+@misc{poonchattakarn2026candela,
+  author    = {Poonchattakarn, Chonlarnatt},
+  title     = {Candela (TCS-1): A Weightless, Arbitrage-Free, Multi-Resolution Tokenization Standard for 1D--4D Financial Charts},
+  year      = {2026},
+  publisher = {Zenodo},
+  version   = {1.1.0},
+  doi       = {10.5281/zenodo.25840264},
+  url       = {https://doi.org/10.5281/zenodo.25840264}
+}
 ```
 
 ## License
