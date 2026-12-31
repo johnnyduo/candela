@@ -1,4 +1,4 @@
-"""TCS-1 Python SDK — zero-dependency, Kronos-friendly API with automatic native acceleration."""
+"""Candela (TCS-1) Python SDK — zero-dependency canonical chart tokenizer with native Rust FFI acceleration."""
 
 from .core import (
     ALPHA_PRICE,

@@ -4,13 +4,13 @@
 
 | Tier | Bits | Width | Field Slices (MSB → LSB) |
 | :--- | :--- | :---: | :--- |
-| `T0` (coarse) | `63..52` | 12b | `b[11:8]`(4), `g[9:8]`(2), `u[9:8]`(2), `d[9:8]`(2), `dv[7:6]`(2) |
-| `T1` (medium) | `51..32` | 20b | `b[7:4]`(4), `g[7:4]`(4), `u[7:4]`(4), `d[7:4]`(4), `dv[5:4]`(2), `psi[5:4]`(2) |
-| `T2` (fine) | `31..0` | 32b | `b[3:0]`(4), `g[3:0]`(4), `u[3:0]`(4), `d[3:0]`(4), `dv[3:0]`(4), `psi[3:0]`(4), `dt[3:0]`(4), `ofi[3:0]`(4) |
+| `T0` (coarse prefix) | `63..52` | 12b | `b[11:8]`(4), `g[9:8]`(2), `u[9:8]`(2), `d[9:8]`(2), `dv[7:6]`(2) |
+| `T1` (medium prefix) | `51..32` | 20b | `b[7:4]`(4), `g[7:4]`(4), `u[7:4]`(4), `d[7:4]`(4), `dv[5:4]`(2), `psi[5:4]`(2) |
+| `T2` (fine full word) | `31..0` | 32b | `b[3:0]`(4), `g[3:0]`(4), `u[3:0]`(4), `d[3:0]`(4), `dv[3:0]`(4), `psi[3:0]`(4), `dt[3:0]`(4), `ofi[3:0]`(4) |
 
 Channel totals: `b:12` (signed), `g:10` (signed), `u:10` (unsigned), `d:10` (unsigned), `dv:8` (signed), `psi:6` (unsigned), `dt_log:4` (signed), `ofi:4` (signed).
 
-Signed channels use even levels `L = 2^B - 2` (exact zero preserved at `q = L / 2`); unsigned channels use `L = 2^B - 1` (exact zero at `q = 0`). Values are binary-reflected Gray-coded via `G(q) = q ^ (q >> 1)`.
+Signed channels use even levels `L = 2^B - 2` (exact zero preserved at `q = L / 2`); unsigned channels use `L = 2^B - 1` (exact zero at `q = 0`). Rounding follows IEEE-754 `roundTiesToAway` (Rust `f64::round()`). Values are binary-reflected Gray-coded via `G(q) = q ^ (q >> 1)`.
 
 ## 2. Companding & Causal Constants
 
@@ -23,33 +23,38 @@ Signed channels use even levels `L = 2^B - 2` (exact zero preserved at `q = L / 
 | `ALPHA_PRICE` / `MAX_SIGMA_PRICE` | `1.5` / `60.0` | Signed/unsigned price & wick `asinh` compander |
 | `ALPHA_VOL` / `MAX_VOL_RATIO` | `0.75` / `12.0` | Volume and log-duration `asinh` compander |
 | `VOLUME_EPS` | `1e-8` | Floor preventing `ln(0)` |
+| `LOG_VOL_MIN` / `LOG_VOL_MAX` | `ln(1e-8)` / `40.0` | Log-volume state bounds (`-18.420680743952367..40.0`) |
 
-Closed-loop state update (executed identically on encoder and decoder from reconstructed `T2` coordinates):
+Closed-loop state update (executed identically on encoder and decoder from reconstructed `T2` coordinates, with per-step `g, b` clamped to `[-30, 30]` and `log_close` clamped to `[-600, 600]`):
 
 ```text
-log_close += g_hat + b_hat
+log_close  = clamp(log_close + clamp(g_hat, -30, 30) + clamp(b_hat, -30, 30), -600, 600)
 rs_var     = u_hat * (u_hat + |b_hat|) + d_hat * (d_hat + |b_hat|)
 v_bar      = max(rs_var + g_hat^2 + 0.5 * b_hat^2, 1e-10)
 sigma      = clamp(sqrt(0.94 * sigma^2 + 0.06 * v_bar), 1e-5, 10.0)
-log_vol    = clamp(log_vol + 0.06 * dv_hat, -40.0, 40.0)
+log_vol    = clamp(log_vol + 0.06 * dv_hat, ln(1e-8), 40.0)
 ```
 
-## 3. Chart Type IDs (`0..=11`) & Exporters
+## 3A. Chart Type IDs (`0..=11`)
 
-| ID | Chart Type | Exporter Name | Output Schema |
-| :---: | :--- | :--- | :--- |
-| `0` | OHLCV | `lightweight` / `lightweight-charts` | `{ time, open, high, low, close }` |
-| `1` | Heikin-Ashi | `echarts` | `[t, O, C, L, H, V]` |
-| `2` | Renko | `plotly` | `{ x, open, high, low, close }` |
-| `3` | Range Bars | `uplot` | columnar arrays `[ts, O, H, L, C, V]` |
-| `4` | Kagi | `highcharts` | `[ms_ts, O, H, L, C]` |
-| `5` | Point & Figure | | |
-| `6` | Volume Bars | | |
-| `7` | Dollar Bars | | |
-| `8` | Tick Bars | | |
-| `9` | 3-Line Break | | |
-| `10` | Imbalance Bars | | |
-| `11` | Footprint Delta | | |
+| ID | Chart Type | ID | Chart Type |
+| :---: | :--- | :---: | :--- |
+| `0` | OHLCV | `6` | Volume Bars |
+| `1` | Heikin-Ashi | `7` | Dollar Bars |
+| `2` | Renko | `8` | Tick Bars |
+| `3` | Range Bars | `9` | 3-Line Break |
+| `4` | Kagi | `10` | Imbalance Bars |
+| `5` | Point & Figure | `11` | Footprint Delta |
+
+## 3B. Open-Source Charting Library Exporters
+
+| Exporter Name | Output Schema |
+| :--- | :--- |
+| `lightweight` / `lightweight-charts` | `{ time, open, high, low, close, volume }` |
+| `echarts` | `[time, open, close, low, high, volume]` |
+| `plotly` | `{ type: "candlestick", x, open, high, low, close, volume }` |
+| `uplot` | columnar arrays `[time[], open[], high[], low[], close[], volume[]]` |
+| `highcharts` | `[ms_timestamp, open, high, low, close, volume]` |
 
 ## 4. `.kbin` Little-Endian Wire Format
 
@@ -90,12 +95,12 @@ Transport: JSON-RPC 2.0 over `stdio` (zero external dependencies). Server info: 
 Tools (8):
 - `tcs_encode_candles`: Encode OHLCV+ arrays into `KToken64` tokens and anchor metadata.
 - `tcs_decode_tokens`: Decode token arrays at tier `0` (`T0`), `1` (`T1`), or `2` (`T2`).
-- `tcs_convert_chart`: Convert OHLCV bars into any of the 12 chart types (`0..=11`).
+- `tcs_convert_chart`: Convert OHLCV bars into any of the 12 chart types (`0..=11`) with optional library exporter formatting.
 - `tcs_aggregate_timeframe`: Exact log-space monoid rollup by integer factor.
-- `tcs_forecast_probabilistic`: Zero-weight HAR-RV + CTW Monte Carlo forecast (`P05–P95`, `VaR95`, `CVaR95`).
-- `tcs_backtest_matrix`: Multi-strategy matrix backtest returning Sharpe, CAGR, and max drawdown.
+- `tcs_forecast_probabilistic`: Zero-weight HAR-RV + CTW Monte Carlo forecast (`median`, `P05`–`P95`, `pred_volatility`, `prob_up`, `VaR95`, `CVaR95`, `har_r2`).
+- `tcs_backtest_matrix`: Multi-strategy matrix backtest returning best strategy metrics and median Sharpe.
 - `tcs_inspect_token`: Unpack `T0 | T1 | T2` bit planes and canonical coordinates of one `KToken64`.
-- `tcs_benchmark_competitors`: Compare TCS-1 tiers against closed-form discretization proxies on input bars.
+- `tcs_benchmark_competitors`: Compare TCS-1 tiers against closed-form discretization proxies on a synthetic benchmark regime (`0` Heston-Merton, `1` Flash Crash, `2` Gap-Heavy Earnings).
 
 Resources (2):
 - `tcs://spec/tcs1` (`text/markdown`)

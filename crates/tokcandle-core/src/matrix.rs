@@ -98,9 +98,17 @@ impl TokenTransitionMatrix {
     /// Smoothed conditional probability `P(to | from)`.
     #[inline]
     pub fn prob(&self, from: usize, to: usize, alpha: f64) -> f64 {
+        if from >= self.num_states || to >= self.num_states {
+            return 0.0;
+        }
+        let a = if alpha.is_finite() && alpha >= 0.0 { alpha } else { 0.0 };
         let rs = self.row_sums[from] as f64;
+        let denom = rs + a * self.num_states as f64;
+        if denom <= 0.0 {
+            return 1.0 / self.num_states as f64;
+        }
         let c = self.counts[from * self.num_states + to] as f64;
-        (c + alpha) / (rs + alpha * self.num_states as f64)
+        (c + a) / denom
     }
 
     /// Empirical conditional Shannon entropy rate in bits per bar.
@@ -235,7 +243,70 @@ pub fn default_strategy_grid(count: usize, cost_bps: f64) -> Vec<StrategySpec> {
     specs
 }
 
-/// Vectorized matrix backtester using O(1) prefix sums for moving averages & variance.
+#[inline]
+fn compute_target_pos(
+    spec: &StrategySpec,
+    pos: f64,
+    t: usize,
+    fw: usize,
+    sw: usize,
+    p_prefix: &[f64],
+    p2_prefix: &[f64],
+    r2_prefix: &[f64],
+) -> f64 {
+    let f_mean = (p_prefix[t + 1] - p_prefix[t + 1 - fw]) / (fw as f64);
+    let s_mean = (p_prefix[t + 1] - p_prefix[t + 1 - sw]) / (sw as f64);
+    let diff = f_mean - s_mean;
+    let s_var = ((p2_prefix[t + 1] - p2_prefix[t + 1 - sw]) / (sw as f64) - s_mean * s_mean).max(1e-12);
+    let s_std = s_var.sqrt();
+    let lp = p_prefix[t + 1] - p_prefix[t];
+
+    match spec.kind {
+        StrategyKind::MomentumMa => {
+            if diff > 0.0 {
+                1.0
+            } else if diff < 0.0 {
+                -1.0
+            } else {
+                0.0
+            }
+        }
+        StrategyKind::MeanReversion => {
+            let z = (lp - s_mean) / s_std;
+            if z < -spec.threshold * 0.5 {
+                1.0
+            } else if z > spec.threshold * 0.5 {
+                -1.0
+            } else {
+                0.0
+            }
+        }
+        StrategyKind::Breakout => {
+            if lp > s_mean + spec.threshold * 0.35 * s_std {
+                1.0
+            } else if lp < s_mean - spec.threshold * 0.35 * s_std {
+                -1.0
+            } else {
+                pos
+            }
+        }
+        StrategyKind::VolScaledTrend => {
+            let rvar = ((r2_prefix[t + 1] - r2_prefix[t + 1 - sw]) / (sw as f64)).max(1e-10);
+            let vol = rvar.sqrt();
+            let scale = (0.01 / vol).clamp(0.25, 2.0);
+            if diff > 0.0 {
+                scale
+            } else if diff < 0.0 {
+                -scale
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+/// Vectorized close-to-close matrix backtester using shifted O(1) prefix sums
+/// with net-of-cost Sharpe/Sortino/win-rate accounting.
 pub fn run_backtest_sweep(
     candles: &[Candle],
     specs: &[StrategySpec],
@@ -246,7 +317,8 @@ pub fn run_backtest_sweep(
         return vec![BacktestMetrics::default(); specs.len()];
     }
 
-    // Precompute close returns and prefix sums of log-close and squared returns.
+    // Shift log-prices by lp0 to prevent catastrophic cancellation in p2_prefix.
+    let lp0 = candles[0].close.max(1e-30).ln();
     let mut rets = vec![0.0f64; n];
     let mut p_prefix = vec![0.0f64; n + 1];
     let mut p2_prefix = vec![0.0f64; n + 1];
@@ -254,7 +326,7 @@ pub fn run_backtest_sweep(
 
     for i in 0..n {
         let c = candles[i].close.max(1e-30);
-        let lp = c.ln();
+        let lp = c.ln() - lp0;
         p_prefix[i + 1] = p_prefix[i] + lp;
         p2_prefix[i + 1] = p2_prefix[i] + lp * lp;
         if i > 0 {
@@ -276,7 +348,7 @@ pub fn run_backtest_sweep(
     for spec in specs {
         let fw = spec.fast_window.clamp(1, n - 1);
         let sw = spec.slow_window.clamp(fw + 1, n);
-        let cost = spec.cost_bps * 1e-4;
+        let cost = spec.cost_bps.max(0.0) * 1e-4;
 
         let mut pos = 0.0f64;
         let mut equity = 1.0f64;
@@ -291,92 +363,47 @@ pub fn run_backtest_sweep(
         let mut turnover = 0.0f64;
 
         for t in 1..n {
-            // Strictly causal: signal formed using information up to bar t-1 applies to return at bar t
+            // Strictly causal: position formed at t-1 earns return at bar t
             let r = rets[t];
-            let strat_ret = pos * r;
-            let bar_pnl = strat_ret;
+            let mut bar_pnl = pos * r;
+            let was_active = pos != 0.0;
+
+            // Compute next target position at close of bar t (for bar t+1; skip final bar t == n - 1)
+            let mut trade_cost = 0.0f64;
+            if t >= sw && t + 1 < n {
+                let target = compute_target_pos(spec, pos, t, fw, sw, &p_prefix, &p2_prefix, &r2_prefix);
+                let trade = (target - pos).abs();
+                if trade > 0.0 {
+                    trade_cost = trade * cost;
+                    turnover += trade;
+                    pos = target;
+                }
+            }
+
+            let gross_mult = (1.0 + bar_pnl).max(1e-12);
+            let cost_mult = (1.0 - trade_cost).max(1e-12);
+            let net_mult = gross_mult * cost_mult;
+            bar_pnl = net_mult - 1.0;
 
             sum_r += bar_pnl;
             sum_r2 += bar_pnl * bar_pnl;
             if bar_pnl < 0.0 {
                 sum_neg2 += bar_pnl * bar_pnl;
             }
-            if pos != 0.0 {
+            if was_active || trade_cost > 0.0 {
                 active_bars += 1;
                 if bar_pnl > 0.0 {
                     wins += 1;
                 }
             }
 
-            equity *= (1.0 + bar_pnl).max(1e-12);
+            equity *= net_mult;
             if equity > peak {
                 peak = equity;
             }
             let dd = (peak - equity) / peak;
             if dd > max_dd {
                 max_dd = dd;
-            }
-
-            // Compute next target position at close of bar t (for bar t+1)
-            if t >= sw {
-                let f_mean = (p_prefix[t + 1] - p_prefix[t + 1 - fw]) / (fw as f64);
-                let s_mean = (p_prefix[t + 1] - p_prefix[t + 1 - sw]) / (sw as f64);
-                let diff = f_mean - s_mean;
-                let s_var = ((p2_prefix[t + 1] - p2_prefix[t + 1 - sw]) / (sw as f64)
-                    - s_mean * s_mean)
-                    .max(1e-12);
-                let s_std = s_var.sqrt();
-
-                let target = match spec.kind {
-                    StrategyKind::MomentumMa => {
-                        if diff > 0.0 {
-                            1.0
-                        } else if diff < 0.0 {
-                            -1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    StrategyKind::MeanReversion => {
-                        let lp = p_prefix[t + 1] - p_prefix[t];
-                        let z = (lp - s_mean) / s_std;
-                        if z < -spec.threshold * 0.5 {
-                            1.0
-                        } else if z > spec.threshold * 0.5 {
-                            -1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    StrategyKind::Breakout => {
-                        let lp = p_prefix[t + 1] - p_prefix[t];
-                        if lp > s_mean + spec.threshold * 0.35 * s_std {
-                            1.0
-                        } else if lp < s_mean - spec.threshold * 0.35 * s_std {
-                            -1.0
-                        } else {
-                            pos
-                        }
-                    }
-                    StrategyKind::VolScaledTrend => {
-                        let rvar = ((r2_prefix[t + 1] - r2_prefix[t + 1 - sw]) / (sw as f64))
-                            .max(1e-10);
-                        let vol = rvar.sqrt();
-                        let scale = (0.01 / vol).clamp(0.25, 2.0);
-                        if diff > 0.0 {
-                            scale
-                        } else {
-                            -scale
-                        }
-                    }
-                };
-
-                let trade = (target - pos).abs();
-                if trade > 0.0 {
-                    equity *= (1.0 - trade * cost).max(1e-12);
-                    turnover += trade;
-                    pos = target;
-                }
             }
         }
 
@@ -417,7 +444,7 @@ pub fn run_backtest_sweep(
     results
 }
 
-/// Compute the equity curve of a single strategy spec (used for interactive web charts).
+/// Compute the equity curve of a single strategy spec (matches `run_backtest_sweep` identically).
 pub fn strategy_equity_curve(candles: &[Candle], spec: StrategySpec) -> Vec<f64> {
     let n = candles.len();
     let mut curve = vec![1.0; n];
@@ -426,49 +453,39 @@ pub fn strategy_equity_curve(candles: &[Candle], spec: StrategySpec) -> Vec<f64>
     }
     let fw = spec.fast_window.clamp(1, n - 1);
     let sw = spec.slow_window.clamp(fw + 1, n);
-    let cost = spec.cost_bps * 1e-4;
+    let cost = spec.cost_bps.max(0.0) * 1e-4;
+    let lp0 = candles[0].close.max(1e-30).ln();
+    let mut rets = vec![0.0f64; n];
     let mut p_prefix = vec![0.0f64; n + 1];
     let mut p2_prefix = vec![0.0f64; n + 1];
+    let mut r2_prefix = vec![0.0f64; n + 1];
     for i in 0..n {
-        let lp = candles[i].close.max(1e-30).ln();
+        let c = candles[i].close.max(1e-30);
+        let lp = c.ln() - lp0;
         p_prefix[i + 1] = p_prefix[i] + lp;
         p2_prefix[i + 1] = p2_prefix[i] + lp * lp;
+        if i > 0 {
+            let prev = candles[i - 1].close.max(1e-30);
+            let r = (c - prev) / prev;
+            rets[i] = r;
+            r2_prefix[i + 1] = r2_prefix[i] + r * r;
+        }
     }
 
     let mut pos = 0.0f64;
     let mut equity = 1.0f64;
     for t in 1..n {
-        let prev = candles[t - 1].close.max(1e-30);
-        let r = (candles[t].close.max(1e-30) - prev) / prev;
-        equity *= (1.0 + pos * r).max(1e-12);
-        if t >= sw {
-            let f_mean = (p_prefix[t + 1] - p_prefix[t + 1 - fw]) / (fw as f64);
-            let s_mean = (p_prefix[t + 1] - p_prefix[t + 1 - sw]) / (sw as f64);
-            let s_std = ((p2_prefix[t + 1] - p2_prefix[t + 1 - sw]) / (sw as f64)
-                - s_mean * s_mean)
-                .max(1e-12)
-                .sqrt();
-            let lp = p_prefix[t + 1] - p_prefix[t];
-            let target = match spec.kind {
-                StrategyKind::MomentumMa | StrategyKind::VolScaledTrend => {
-                    if f_mean > s_mean { 1.0 } else { -1.0 }
-                }
-                StrategyKind::MeanReversion => {
-                    let z = (lp - s_mean) / s_std;
-                    if z < -spec.threshold * 0.5 { 1.0 } else if z > spec.threshold * 0.5 { -1.0 } else { 0.0 }
-                }
-                StrategyKind::Breakout => {
-                    if lp > s_mean + spec.threshold * 0.35 * s_std { 1.0 }
-                    else if lp < s_mean - spec.threshold * 0.35 * s_std { -1.0 }
-                    else { pos }
-                }
-            };
+        let gross_mult = (1.0 + pos * rets[t]).max(1e-12);
+        let mut cost_mult = 1.0f64;
+        if t >= sw && t + 1 < n {
+            let target = compute_target_pos(&spec, pos, t, fw, sw, &p_prefix, &p2_prefix, &r2_prefix);
             let trade = (target - pos).abs();
             if trade > 0.0 {
-                equity *= (1.0 - trade * cost).max(1e-12);
+                cost_mult = (1.0 - trade * cost).max(1e-12);
                 pos = target;
             }
         }
+        equity *= gross_mult * cost_mult;
         curve[t] = equity;
     }
     curve

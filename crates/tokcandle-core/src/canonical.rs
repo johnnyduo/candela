@@ -1,10 +1,13 @@
 //! Canonical arbitrage-free OHLCV+ manifold (Φ_canon).
 //!
 //! Maps any strictly positive bar `(O, H, L, C, V, A, dt, ofi)` with
-//! `0 < L <= min(O, C) <= max(O, C) <= H` diffeomorphically onto
+//! `0 < L <= min(O, C) <= max(O, C) <= H` via a global homeomorphism
+//! (piecewise-smooth diffeomorphic away from doji bodies `b = 0`) onto
 //! unconstrained gap/body returns `(g, b)`, non-negative wick log-excesses
 //! `(u, d) >= 0`, log volume innovation `dv`, normalized VWAP locus
 //! `psi in [0, 1]`, log duration ratio `dt_log`, and order-flow imbalance `ofi`.
+
+use crate::volatility::{LOG_VOL_MAX, LOG_VOL_MIN};
 
 /// Small positive floor for log-volume ratios to avoid log(0).
 pub const VOLUME_EPS: f64 = 1e-8;
@@ -204,17 +207,18 @@ pub fn to_canonical(bar: &Candle, prev_close: f64, vol_baseline: f64, dt_ref: f6
     let body_hi = c.open.max(c.close);
     let body_lo = c.open.min(c.close);
 
-    let g = (c.open / pc).ln();
-    let b = (c.close / c.open).ln();
-    let u = (c.high / body_hi).ln().max(0.0);
-    let d = (body_lo / c.low).ln().max(0.0);
-    let dv = ((c.volume + VOLUME_EPS) / (vb + VOLUME_EPS)).ln();
+    let g = c.open.ln() - pc.ln();
+    let b = c.close.ln() - c.open.ln();
+    let u = (c.high.ln() - body_hi.ln()).max(0.0);
+    let d = (body_lo.ln() - c.low.ln()).max(0.0);
+    let dv = (c.volume + VOLUME_EPS).ln() - (vb + VOLUME_EPS).ln();
 
-    let log_range = (c.high / c.low).ln();
-    let psi = if log_range > 1e-12 && c.volume > 0.0 && c.amount > 0.0 {
+    let log_range = c.high.ln() - c.low.ln();
+    let psi = if log_range.is_finite() && log_range > 1e-12 && c.volume > 0.0 && c.amount > 0.0 {
         let vwap = c.amount / c.volume;
-        if vwap > 0.0 {
-            ((vwap / c.low).ln() / log_range).clamp(0.0, 1.0)
+        if vwap.is_finite() && vwap > 0.0 {
+            let ratio = (vwap.ln() - c.low.ln()) / log_range;
+            if ratio.is_finite() { ratio.clamp(0.0, 1.0) } else { 0.5 }
         } else {
             0.5
         }
@@ -222,8 +226,8 @@ pub fn to_canonical(bar: &Candle, prev_close: f64, vol_baseline: f64, dt_ref: f6
         0.5
     };
 
-    let dt_log = if c.duration_secs > 0.0 && dt_ref > 0.0 {
-        (c.duration_secs / dt_ref).ln()
+    let dt_log = if c.duration_secs > 0.0 && dt_ref.is_finite() && dt_ref > 0.0 {
+        c.duration_secs.ln() - dt_ref.ln()
     } else {
         0.0
     };
@@ -252,45 +256,17 @@ pub fn from_canonical(
     vol_baseline: f64,
     dt_ref: f64,
 ) -> Candle {
-    let pc = prev_close.max(1e-30);
-    let open = (pc * cb.g.clamp(-30.0, 30.0).exp()).max(1e-30);
-    let close = (open * cb.b.clamp(-30.0, 30.0).exp()).max(1e-30);
-
-    let body_hi = open.max(close);
-    let body_lo = open.min(close);
-
-    let u = cb.u.max(0.0).min(30.0);
-    let d = cb.d.max(0.0).min(30.0);
-
-    // Explicitly enforce non-strict order even under IEEE-754 rounding
-    let high = (body_hi * u.exp()).max(body_hi);
-    let low = (body_lo * (-d).exp()).min(body_lo).max(1e-30);
-
-    let volume = (((vol_baseline.max(0.0) + VOLUME_EPS) * cb.dv.clamp(-30.0, 30.0).exp())
-        - VOLUME_EPS)
-        .max(0.0);
-
-    let log_range = (high / low).ln().max(0.0);
-    let psi = cb.psi.clamp(0.0, 1.0);
-    let vwap = low * (psi * log_range).exp();
-    let amount = volume * vwap;
-
-    let duration_secs = if dt_ref > 0.0 {
-        dt_ref * cb.dt_log.clamp(-20.0, 20.0).exp()
+    let pc = if prev_close.is_finite() && prev_close > 0.0 {
+        prev_close.max(1e-300)
+    } else {
+        1.0
+    };
+    let vb = if vol_baseline.is_finite() && vol_baseline >= 0.0 {
+        vol_baseline
     } else {
         0.0
     };
-
-    Candle {
-        open,
-        high,
-        low,
-        close,
-        volume,
-        amount,
-        duration_secs,
-        ofi: cb.ofi.clamp(-1.0, 1.0),
-    }
+    from_canonical_log(cb, pc.ln(), (vb + VOLUME_EPS).ln(), dt_ref).0
 }
 
 /// Exact inverse operating directly in log-price space `p = ln(C)` to prevent
@@ -326,9 +302,9 @@ pub fn from_canonical_log(
     let high = log_high.exp().max(body_hi);
     let low = log_low.exp().min(body_lo);
 
-    let base_log_vol = if prev_log_vol.is_finite() { prev_log_vol } else { 0.0 };
+    let base_log_vol = if prev_log_vol.is_finite() { prev_log_vol.clamp(LOG_VOL_MIN, LOG_VOL_MAX) } else { LOG_VOL_MIN };
     let dv = if cb.dv.is_finite() { cb.dv } else { 0.0 };
-    let new_log_vol = (base_log_vol + dv).clamp(-40.0, 40.0);
+    let new_log_vol = (base_log_vol + dv).clamp(LOG_VOL_MIN, LOG_VOL_MAX);
     let volume = (new_log_vol.exp() - VOLUME_EPS).max(0.0);
 
     let log_range = (log_high - log_low).max(0.0);

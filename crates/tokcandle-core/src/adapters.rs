@@ -47,6 +47,11 @@ impl ChartLibFormat {
     }
 }
 
+#[inline]
+fn fin(v: f64) -> f64 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
 /// Emit exact schema-compliant JSON for any supported open-source charting library.
 pub fn export_chart_json(
     bars: &[Candle],
@@ -66,7 +71,7 @@ pub fn export_chart_json(
                 let t = start_ts_secs + (i as i64) * step;
                 s.push_str(&format!(
                     "{{\"time\":{t},\"open\":{:.6},\"high\":{:.6},\"low\":{:.6},\"close\":{:.6},\"volume\":{:.4}}}",
-                    b.open, b.high, b.low, b.close, b.volume
+                    fin(b.open), fin(b.high), fin(b.low), fin(b.close), fin(b.volume)
                 ));
             }
             s.push(']');
@@ -83,7 +88,7 @@ pub fn export_chart_json(
                 let t = start_ts_secs + (i as i64) * step;
                 s.push_str(&format!(
                     "[{t},{:.6},{:.6},{:.6},{:.6},{:.4}]",
-                    b.open, b.close, b.low, b.high, b.volume
+                    fin(b.open), fin(b.close), fin(b.low), fin(b.high), fin(b.volume)
                 ));
             }
             s.push(']');
@@ -107,11 +112,11 @@ pub fn export_chart_json(
                     vs.push(',');
                 }
                 xs.push_str(&(start_ts_secs + (i as i64) * step).to_string());
-                os.push_str(&format!("{:.6}", b.open));
-                hs.push_str(&format!("{:.6}", b.high));
-                ls.push_str(&format!("{:.6}", b.low));
-                cs.push_str(&format!("{:.6}", b.close));
-                vs.push_str(&format!("{:.4}", b.volume));
+                os.push_str(&format!("{:.6}", fin(b.open)));
+                hs.push_str(&format!("{:.6}", fin(b.high)));
+                ls.push_str(&format!("{:.6}", fin(b.low)));
+                cs.push_str(&format!("{:.6}", fin(b.close)));
+                vs.push_str(&format!("{:.4}", fin(b.volume)));
             }
             format!("{{\"type\":\"candlestick\",\"x\":[{xs}],\"open\":[{os}],\"high\":[{hs}],\"low\":[{ls}],\"close\":[{cs}],\"volume\":[{vs}]}}")
         }
@@ -134,11 +139,11 @@ pub fn export_chart_json(
                     vs.push(',');
                 }
                 xs.push_str(&(start_ts_secs + (i as i64) * step).to_string());
-                os.push_str(&format!("{:.6}", b.open));
-                hs.push_str(&format!("{:.6}", b.high));
-                ls.push_str(&format!("{:.6}", b.low));
-                cs.push_str(&format!("{:.6}", b.close));
-                vs.push_str(&format!("{:.4}", b.volume));
+                os.push_str(&format!("{:.6}", fin(b.open)));
+                hs.push_str(&format!("{:.6}", fin(b.high)));
+                ls.push_str(&format!("{:.6}", fin(b.low)));
+                cs.push_str(&format!("{:.6}", fin(b.close)));
+                vs.push_str(&format!("{:.4}", fin(b.volume)));
             }
             format!("[[{xs}],[{os}],[{hs}],[{ls}],[{cs}],[{vs}]]")
         }
@@ -153,7 +158,7 @@ pub fn export_chart_json(
                 let t_ms = (start_ts_secs + (i as i64) * step) * 1000;
                 s.push_str(&format!(
                     "[{t_ms},{:.6},{:.6},{:.6},{:.6},{:.4}]",
-                    b.open, b.high, b.low, b.close, b.volume
+                    fin(b.open), fin(b.high), fin(b.low), fin(b.close), fin(b.volume)
                 ));
             }
             s.push(']');

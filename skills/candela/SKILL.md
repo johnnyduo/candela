@@ -12,16 +12,14 @@ metadata:
 
 # Candela (TCS-1 v1.1.0)
 
-TCS-1 encodes financial bars into a single Gray-coded 64-bit unsigned integer (`KToken64: u64`) with zero neural weights (`0 B`) and guaranteed no-arbitrage geometry (`0 < L <= min(O, C) <= max(O, C) <= H`) at every prefix tier (`T0` 12b, `T0+T1` 32b, `T0+T1+T2` 64b). An optional IEEE-754 XOR residual sidecar restores exact `f64` values (`0.0000 bps`) for archival replay.
-
-Candela (TCS-1) is a discrete tokenization standard sitting one layer below forecasting models.
+Candela (TCS-1) is a discrete financial chart tokenization standard sitting one layer below forecasting models. It encodes each bar into a Gray-coded 64-bit unsigned integer (`KToken64: u64`) with zero neural weights (`0 B`) and guaranteed no-arbitrage geometry (`0 < L <= min(O, C) <= max(O, C) <= H`) at every prefix tier (`T0` 12b anchored prefix, `T0+T1` 32b anchored prefix, `T0+T1+T2` 64b full stream). An optional IEEE-754 XOR residual sidecar restores exact `f64` values (`0.0000 bps`) for archival replay.
 
 ## When to use this skill
 
-- Compressing or streaming OHLCV+ histories (`1D–4D` tensors) into compact `.kbin` files (`8.03 B/bar`) or hex streams in `O(1)` RAM.
+- Compressing or streaming OHLCV+ histories (`1D–4D` tensors) into compact `.kbin` files (`8.03 B/bar` with checkpoints) or hex streams in `O(1)` RAM.
 - Preventing wick/body inversions (`high < low`) and `±5σ` tail clipping in backtests, volatility estimation, or ML feature pipelines.
 - Converting raw bars into 12 chart types or exporting directly to open-source charting libraries.
-- Performing exact associative multi-timeframe rollups (e.g. `1m` to `5m`/`15m`/`1h`) without floating-point drift.
+- Running exact associative multi-timeframe rollups (`1m` to `5m`/`15m`/`1h`) without floating-point drift.
 - Wiring the zero-dependency TCS-1 MCP server (`mcp/server.mjs`) into Claude Desktop, Claude Code, Gemini CLI, OpenAI Codex, Cursor, or Antigravity.
 
 ## Quick start
@@ -43,16 +41,16 @@ Available subcommands: `version`, `encode`, `decode`, `stream-encode`, `stream-d
 
 # Batch encode/decode .kbin binary format
 ./target/release/tokcandle encode bars.csv bars.kbin
-./target/release/tokcandle decode bars.kbin --tier 2
+./target/release/tokcandle decode bars.kbin out.csv --tier 2
 
 # Export directly to open-source charting libraries
 ./target/release/tokcandle export bars.csv --format echarts   # lightweight|echarts|plotly|uplot|highcharts
 
 # Convert chart type, aggregate exact monoid rollup, forecast, or backtest
-./target/release/tokcandle convert bars.csv --chart renko
-./target/release/tokcandle aggregate bars.csv --factor 5
-./target/release/tokcandle forecast bars.csv --horizon 12 --paths 256
-./target/release/tokcandle backtest bars.csv --strategies 1000
+./target/release/tokcandle convert bars.csv out.csv --chart renko
+./target/release/tokcandle aggregate bars.csv out.csv --factor 5
+./target/release/tokcandle forecast --bars 2048 --horizon 12 --paths 256
+./target/release/tokcandle backtest --bars 50000 --strats 1000
 ```
 
 ### 3. Polyglot usage
@@ -69,7 +67,7 @@ echarts_rows = export_chart_data(reconstructed, "echarts")   # [t, O, C, L, H, V
 fc = forecast_mc_v2(bars, horizon=12, num_paths=256)
 ```
 
-**TypeScript / JavaScript (167 KB WebAssembly):**
+**TypeScript / JavaScript (174 KiB WebAssembly):**
 
 ```js
 import { Tier, ChartType, exportChartData, loadTcsWasm } from './bindings/ts/src/index.mjs';
@@ -112,6 +110,7 @@ Read `references/api-and-wire.md` for:
 ## Invariants to preserve
 
 - Never clamp price channels linearly at `±5σ` when implementing TCS-1; use signed/unsigned `asinh` companding (`ALPHA_PRICE = 1.5`, `MAX_SIGMA_PRICE = 60.0`).
-- Always update causal EWMA state (`lambda = 0.94`) from the **reconstructed `T2` bar**, not raw inputs, so encoder and decoder remain zero-drift.
+- Always update causal EWMA state (`lambda = 0.94`) from the **reconstructed `T2` bar**, not raw inputs, so encoder and decoder stay zero-drift.
+- Use `roundTiesToAway` (matching Rust `f64::round()`) in any independent implementation so midpoint quantization ties match bit-for-bit.
 - Use checked arithmetic and validate finite positive anchor values when reading `.kbin` headers.
 - Run `cargo test --workspace` and `node mcp/test_mcp.mjs` after any core or binding edit.

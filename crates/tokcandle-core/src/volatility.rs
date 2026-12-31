@@ -10,7 +10,8 @@ pub const SIGMA_MIN: f64 = 1e-5;
 pub const SIGMA_MAX: f64 = 10.0;
 pub const SIGMA_INIT: f64 = 0.01;
 pub const VAR_FLOOR: f64 = 1e-10;
-pub const LOG_VOL_MIN: f64 = -40.0;
+/// `ln(VOLUME_EPS)` (`ln(1e-8)`) so `exp(log_vol) >= VOLUME_EPS` holds identically.
+pub const LOG_VOL_MIN: f64 = -18.420680743952367;
 pub const LOG_VOL_MAX: f64 = 40.0;
 
 /// Single-bar Parkinson variance estimator: `r^2 / (4 ln 2)`.
@@ -96,7 +97,11 @@ pub fn rolling_rogers_satchell_vol(bars: &[CanonicalBar], window: usize) -> Vec<
         let v = rogers_satchell_var(&bars[i]);
         sum += v;
         if i >= w {
-            sum -= rogers_satchell_var(&bars[i - w]);
+            if i % 64 == 0 {
+                sum = bars[i + 1 - w..=i].iter().map(rogers_satchell_var).sum();
+            } else {
+                sum -= rogers_satchell_var(&bars[i - w]);
+            }
         }
         let denom = (i + 1).min(w) as f64;
         out[i] = (sum / denom).max(0.0).sqrt();
@@ -125,11 +130,24 @@ pub struct CausalState {
 impl CausalState {
     #[inline]
     pub fn new(anchor_close: f64, anchor_sigma: f64, anchor_volume: f64) -> Self {
-        let c = anchor_close.max(1e-30);
-        let s = anchor_sigma.clamp(SIGMA_MIN, SIGMA_MAX);
-        let v = (anchor_volume.max(0.0) + VOLUME_EPS).ln().clamp(LOG_VOL_MIN, LOG_VOL_MAX);
+        let c = if anchor_close.is_finite() && anchor_close > 0.0 {
+            anchor_close.max(1e-30)
+        } else {
+            1.0
+        };
+        let s = if anchor_sigma.is_finite() && anchor_sigma > 0.0 {
+            anchor_sigma.clamp(SIGMA_MIN, SIGMA_MAX)
+        } else {
+            SIGMA_INIT
+        };
+        let vol = if anchor_volume.is_finite() && anchor_volume >= 0.0 {
+            anchor_volume
+        } else {
+            0.0
+        };
+        let v = (vol + VOLUME_EPS).ln().clamp(LOG_VOL_MIN, LOG_VOL_MAX);
         Self {
-            log_close: c.ln(),
+            log_close: c.ln().clamp(-600.0, 600.0),
             sigma: s,
             log_vol: v,
             lambda_sigma: DEFAULT_LAMBDA_SIGMA,
@@ -139,10 +157,25 @@ impl CausalState {
 
     #[inline]
     pub fn from_log(log_close: f64, sigma: f64, log_vol: f64) -> Self {
+        let lc = if log_close.is_finite() {
+            log_close.clamp(-600.0, 600.0)
+        } else {
+            0.0
+        };
+        let s = if sigma.is_finite() && sigma > 0.0 {
+            sigma.clamp(SIGMA_MIN, SIGMA_MAX)
+        } else {
+            SIGMA_INIT
+        };
+        let lv = if log_vol.is_finite() {
+            log_vol.clamp(LOG_VOL_MIN, LOG_VOL_MAX)
+        } else {
+            LOG_VOL_MIN
+        };
         Self {
-            log_close,
-            sigma: sigma.clamp(SIGMA_MIN, SIGMA_MAX),
-            log_vol: log_vol.clamp(LOG_VOL_MIN, LOG_VOL_MAX),
+            log_close: lc,
+            sigma: s,
+            log_vol: lv,
             lambda_sigma: DEFAULT_LAMBDA_SIGMA,
             lambda_vol: DEFAULT_LAMBDA_VOL,
         }
@@ -161,20 +194,32 @@ impl CausalState {
     /// Update state strictly from a quantized/reconstructed canonical bar.
     #[inline]
     pub fn update(&mut self, cb_hat: &CanonicalBar) {
-        self.log_close += cb_hat.g + cb_hat.b;
+        let g = if cb_hat.g.is_finite() { cb_hat.g.clamp(-30.0, 30.0) } else { 0.0 };
+        let b = if cb_hat.b.is_finite() { cb_hat.b.clamp(-30.0, 30.0) } else { 0.0 };
+        self.log_close = (self.log_close + g + b).clamp(-600.0, 600.0);
         let v_bar = bar_variance_proxy(cb_hat);
         let next_var = self.lambda_sigma * self.sigma * self.sigma + (1.0 - self.lambda_sigma) * v_bar;
-        self.sigma = next_var.sqrt().clamp(SIGMA_MIN, SIGMA_MAX);
-        self.log_vol = (self.log_vol + (1.0 - self.lambda_vol) * cb_hat.dv)
+        self.sigma = if next_var.is_finite() && next_var > 0.0 {
+            next_var.sqrt().clamp(SIGMA_MIN, SIGMA_MAX)
+        } else {
+            SIGMA_INIT
+        };
+        let dv = if cb_hat.dv.is_finite() { cb_hat.dv } else { 0.0 };
+        self.log_vol = (self.log_vol + (1.0 - self.lambda_vol) * dv)
             .clamp(LOG_VOL_MIN, LOG_VOL_MAX);
     }
 
-    /// Combine two causal update operators associatively for parallel prefix scans
-    /// (volatility/volume scale follows sequential closed-loop; log-price sum is exact associative).
+    /// Reset causal state to a periodic anchor checkpoint for chunk-parallel decoding.
     #[inline]
     pub fn reset_anchor(&mut self, log_close: f64, sigma: f64, log_vol: f64) {
-        self.log_close = log_close;
-        self.sigma = sigma.clamp(SIGMA_MIN, SIGMA_MAX);
-        self.log_vol = log_vol.clamp(LOG_VOL_MIN, LOG_VOL_MAX);
+        if log_close.is_finite() {
+            self.log_close = log_close.clamp(-600.0, 600.0);
+        }
+        if sigma.is_finite() && sigma > 0.0 {
+            self.sigma = sigma.clamp(SIGMA_MIN, SIGMA_MAX);
+        }
+        if log_vol.is_finite() {
+            self.log_vol = log_vol.clamp(LOG_VOL_MIN, LOG_VOL_MAX);
+        }
     }
 }

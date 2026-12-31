@@ -1,5 +1,5 @@
-import unittest
 import math
+import unittest
 from tokcandle import (
     ChartType,
     CompetitorKind,
@@ -17,7 +17,9 @@ from tokcandle import (
     extract_tiers,
     forecast_mc_v2,
     is_native_loaded,
+    pack_canonical,
 )
+from tokcandle.core import _q_s, _q_u
 
 
 def make_bars(n=240):
@@ -46,6 +48,23 @@ class TestTokCandle(unittest.TestCase):
         t_str = [se.push(b) for b in bars]
         self.assertEqual(t_str, t_nat)
 
+    def test_dt_ref_and_round_half_away_ties(self):
+        # Exact .5 ties must round away from zero like Rust f64::round()
+        # For bits=4 unsigned (levels=15), z = 2.5 / 15 -> t = 2.5 -> 3 (not 2)
+        self.assertEqual(_q_u(2.5 / 15.0, 4), 3)
+        self.assertEqual(_q_u(10.5 / 15.0, 4), 11)
+        # For bits=4 signed (levels=14), t = 2.5 => z = 2.5 / 7 - 1
+        self.assertEqual(_q_s(2.5 / 7.0 - 1.0, 4), 3)
+        self.assertEqual(_q_s(float("nan"), 4), 7)
+        self.assertEqual(_q_u(float("nan"), 4), 0)
+
+        # dt_ref = 3600 must produce bit-identical tokens across native FFI and pure Python
+        bars = make_bars(64)
+        t_nat, a_nat = encode(bars, dt_ref=3600.0, use_native=True)
+        t_py, a_py = encode(bars, dt_ref=3600.0, use_native=False)
+        self.assertEqual(t_nat, t_py)
+        self.assertEqual(a_nat, a_py)
+
     def test_tiers_and_fidelity(self):
         bars = make_bars(256)
         toks, anchor = encode(bars)
@@ -68,6 +87,7 @@ class TestTokCandle(unittest.TestCase):
         for fmt in ("lightweight-charts", "echarts", "plotly", "uplot", "highcharts"):
             out = export_chart_data(bars[:10], fmt)
             self.assertTrue(out)
+        self.assertEqual(len(list(CompetitorKind)), 7)
         for ck in CompetitorKind:
             rec = competitor_roundtrip(bars, ck, window=64)
             self.assertEqual(len(rec), len(bars))
@@ -80,6 +100,13 @@ class TestTokCandle(unittest.TestCase):
     def test_dirty_inputs_and_empty_edge_cases(self):
         self.assertEqual(encode([])[0], [])
         self.assertEqual(decode([], (100.0, 0.01, 1.0)), [])
+        self.assertEqual(convert_chart([], ChartType.RENKO), [])
+        self.assertEqual(aggregate_monoid([], factor=5), [])
+        self.assertEqual(competitor_roundtrip([], CompetitorKind.KRONOS_BSQ), [])
+        with self.assertRaises(ValueError):
+            aggregate_monoid(make_bars(10), factor=0)
+        with self.assertRaises(ValueError):
+            competitor_roundtrip(make_bars(10), CompetitorKind.KRONOS_BSQ, window=0)
         dirty = [
             (float("nan"), float("inf"), float("-inf"), -5.0, -1.0, float("nan")),
             (100.0, 90.0, 110.0, 105.0, 0.0, 0.0),
@@ -92,6 +119,8 @@ class TestTokCandle(unittest.TestCase):
         for o, h, l, c, v, a in rec:
             self.assertTrue(0 < l <= min(o, c) <= max(o, c) <= h)
             self.assertTrue(math.isfinite(v) and math.isfinite(a))
+        # Pack canonical tolerates NaN cleanly without raising
+        self.assertIsInstance(pack_canonical(float("nan"), 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.01), int)
 
 
 if __name__ == "__main__":

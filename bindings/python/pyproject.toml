@@ -5,7 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tokcandle"
 version = "1.1.0"
-description = "TCS-1 canonical arbitrage-free multi-resolution financial chart tokenizer (Python SDK with optional native Rust C-FFI acceleration)."
+description = "Candela (TCS-1) canonical arbitrage-free multi-resolution financial chart tokenizer (Python SDK with optional native Rust C-FFI acceleration)."
 requires-python = ">=3.9"
 license = { text = "Apache-2.0" }
-authors = [{ name = "Mr. Chonlarnatt Poonchattakarn" }]
+authors = [{ name = "Chonlarnatt Poonchattakarn" }]
+
+[project.urls]
+Homepage = "https://github.com/johnnyduo/candela"
+Repository = "https://github.com/johnnyduo/candela"
+Issues = "https://github.com/johnnyduo/candela/issues"

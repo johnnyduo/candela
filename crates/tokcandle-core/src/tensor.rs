@@ -142,12 +142,13 @@ pub fn ledoit_wolf_cov(assets: &[Vec<Candle>]) -> CovarianceSummary {
 
     for i in 0..a {
         let mut sum = 0.0;
+        let mut prev = assets[i][0].sanitize().close.max(1e-30);
         for j in 0..t {
-            let prev = assets[i][j].close.max(1e-30);
-            let cur = assets[i][j + 1].close.max(1e-30);
-            let r = (cur / prev).ln();
+            let cur = assets[i][j + 1].sanitize().close.max(1e-30);
+            let r = cur.ln() - prev.ln();
             rets[i * t + j] = r;
             sum += r;
+            prev = cur;
         }
         means[i] = sum / tf;
     }
@@ -203,21 +204,23 @@ pub fn ledoit_wolf_cov(assets: &[Vec<Candle>]) -> CovarianceSummary {
     }
     let b2_raw = b2_acc / (a as f64 * tf * tf);
     let b2 = b2_raw.min(d2);
-    let delta = if d2 > 1e-18 {
+    let d2_thresh = (1e-18 * mu * mu).max(1e-30);
+    let delta = if d2 > d2_thresh {
         (b2 / d2).clamp(0.0, 1.0)
     } else {
         1.0
     };
 
-    // Shrunk covariance: Sigma* = delta * mu * I + (1 - delta) * S
+    // Shrunk covariance with additive diagonal ridge:
+    // Sigma* = delta * mu * I + (1 - delta) * S + eps_d * I (strictly SPD: lambda_min >= delta*mu + eps_d > 0)
+    const EPS_RIDGE: f64 = 1e-10;
     let mut cov = vec![0.0f64; a * a];
     for i in 0..a {
         for j in 0..a {
             let target = if i == j { mu } else { 0.0 };
             cov[i * a + j] = delta * target + (1.0 - delta) * s[i * a + j];
         }
-        // Tiny numerical floor for guaranteed strict SPD
-        cov[i * a + i] = cov[i * a + i].max(1e-10);
+        cov[i * a + i] += EPS_RIDGE;
     }
 
     let mut vols = vec![0.0f64; a];
@@ -293,9 +296,10 @@ impl Tensor4D {
         }
     }
 
-    /// Verify cross-timeframe close/high/low consistency (returns max log-price discrepancy in bps).
+    /// Verify cross-timeframe OHLC consistency (returns max log-price discrepancy in bps across O, H, L, C).
     pub fn verify_consistency(&self, tier: Tier) -> f64 {
         let mut max_bps = 0.0f64;
+        let base_tf = self.timeframes.first().copied().unwrap_or(1).max(1);
         for per_tf in &self.encoded {
             if per_tf.len() < 2 {
                 continue;
@@ -310,7 +314,10 @@ impl Tensor4D {
                 &per_tf[0].checkpoints,
             );
             for (fi, &tf) in self.timeframes.iter().enumerate().skip(1) {
-                let factor = (tf / self.timeframes[0].max(1)).max(1);
+                if tf < base_tf || tf % base_tf != 0 {
+                    continue;
+                }
+                let factor = tf / base_tf;
                 let coarse = decode_stream(
                     &per_tf[fi].tokens,
                     per_tf[fi].anchor_close,
@@ -322,9 +329,16 @@ impl Tensor4D {
                 );
                 let reagg = aggregate_candles_monoid(&base, factor);
                 for (a, b) in reagg.iter().zip(coarse.iter()) {
-                    let e = ((a.close.max(1e-30) / b.close.max(1e-30)).ln().abs()) * 10_000.0;
-                    if e > max_bps {
-                        max_bps = e;
+                    for (pa, pb) in [
+                        (a.open, b.open),
+                        (a.high, b.high),
+                        (a.low, b.low),
+                        (a.close, b.close),
+                    ] {
+                        let e = (pa.max(1e-30).ln() - pb.max(1e-30).ln()).abs() * 10_000.0;
+                        if e > max_bps {
+                            max_bps = e;
+                        }
                     }
                 }
             }

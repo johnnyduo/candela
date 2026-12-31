@@ -80,6 +80,7 @@ pub fn bsq_roundtrip(candles: &[Candle], window: usize) -> (Vec<Candle>, BsqStre
 
     // Build raw 6D feature matrix: [O, H, L, C, ln(1+V), ln(1+A)]
     let mut feats: Vec<[f64; BSQ_FEAT]> = Vec::with_capacity(n);
+    let mut meta: Vec<(f64, f64)> = Vec::with_capacity(n);
     for c in candles {
         let s = c.sanitize();
         feats.push([
@@ -90,73 +91,43 @@ pub fn bsq_roundtrip(candles: &[Candle], window: usize) -> (Vec<Candle>, BsqStre
             (1.0 + s.volume.max(0.0)).ln(),
             (1.0 + s.amount.max(0.0)).ln(),
         ]);
+        meta.push((s.duration_secs, s.ofi));
     }
 
     let inv_sqrt_dim = 1.0 / (BSQ_DIM as f64).sqrt();
 
     for i in 0..n {
-        // Window statistics (causal rolling window up to i; first few bars use initial block)
+        // Strictly causal rolling window up to bar i (zero future lookahead)
         let start = i.saturating_sub(w - 1);
         let end = i + 1;
         let cnt = (end - start).max(1) as f64;
 
         let mut mean = [0.0f64; BSQ_FEAT];
-        if end - start < 4 && n >= 4 {
-            // Mirror Kronos's short-prefix window normalization
-            let init_end = w.min(n);
-            let icnt = init_end as f64;
-            for f in &feats[0..init_end] {
-                for c in 0..BSQ_FEAT {
-                    mean[c] += f[c];
-                }
-            }
+        for f in &feats[start..end] {
             for c in 0..BSQ_FEAT {
-                mean[c] /= icnt;
+                mean[c] += f[c];
             }
-            let mut std = [0.0f64; BSQ_FEAT];
-            for f in &feats[0..init_end] {
-                for c in 0..BSQ_FEAT {
-                    let d = f[c] - mean[c];
-                    std[c] += d * d;
-                }
-            }
-            for c in 0..BSQ_FEAT {
-                std[c] = (std[c] / icnt).sqrt().max(1e-6);
-            }
-            let (s1, s2, scale, rec) = quantize_one(&feats[i], &mean, &std, &proj, inv_sqrt_dim);
-            s1_vec.push(s1);
-            s2_vec.push(s2);
-            means.push(mean);
-            stds.push(std);
-            scales.push(scale);
-            recon.push(rec);
-        } else {
-            for f in &feats[start..end] {
-                for c in 0..BSQ_FEAT {
-                    mean[c] += f[c];
-                }
-            }
-            for c in 0..BSQ_FEAT {
-                mean[c] /= cnt;
-            }
-            let mut std = [0.0f64; BSQ_FEAT];
-            for f in &feats[start..end] {
-                for c in 0..BSQ_FEAT {
-                    let d = f[c] - mean[c];
-                    std[c] += d * d;
-                }
-            }
-            for c in 0..BSQ_FEAT {
-                std[c] = (std[c] / cnt).sqrt().max(1e-6);
-            }
-            let (s1, s2, scale, rec) = quantize_one(&feats[i], &mean, &std, &proj, inv_sqrt_dim);
-            s1_vec.push(s1);
-            s2_vec.push(s2);
-            means.push(mean);
-            stds.push(std);
-            scales.push(scale);
-            recon.push(rec);
         }
+        for c in 0..BSQ_FEAT {
+            mean[c] /= cnt;
+        }
+        let mut std = [0.0f64; BSQ_FEAT];
+        for f in &feats[start..end] {
+            for c in 0..BSQ_FEAT {
+                let d = f[c] - mean[c];
+                std[c] += d * d;
+            }
+        }
+        for c in 0..BSQ_FEAT {
+            std[c] = (std[c] / cnt).sqrt().max(1e-6);
+        }
+        let (s1, s2, scale, rec) = quantize_one(&feats[i], &mean, &std, &proj, inv_sqrt_dim, meta[i].0, meta[i].1);
+        s1_vec.push(s1);
+        s2_vec.push(s2);
+        means.push(mean);
+        stds.push(std);
+        scales.push(scale);
+        recon.push(rec);
     }
 
     (
@@ -179,8 +150,10 @@ fn quantize_one(
     std: &[f64; BSQ_FEAT],
     proj: &[[f64; BSQ_FEAT]; BSQ_DIM],
     inv_sqrt_dim: f64,
+    duration_secs: f64,
+    ofi: f64,
 ) -> (u16, u16, f64, Candle) {
-    // 1. Z-score normalize and clip to [-5, +5] (exact Kronos preprocessing)
+    // 1. Z-score normalize and clip to [-5, +5]
     let mut z = [0.0f64; BSQ_FEAT];
     let mut norm2 = 0.0;
     for c in 0..BSQ_FEAT {
@@ -188,7 +161,7 @@ fn quantize_one(
         z[c] = v;
         norm2 += v * v;
     }
-    let scale = norm2.sqrt().max(1e-9);
+    let scale = norm2.sqrt();
 
     // 2. Project onto S^{19} and binarize into { -1/sqrt(d), +1/sqrt(d) }^20
     let mut bq = [0.0f64; BSQ_DIM];
@@ -210,14 +183,24 @@ fn quantize_one(
         }
     }
 
-    // 3. Reconstruct via W^T * (scale * bq) and denormalize
-    let mut z_hat = [0.0f64; BSQ_FEAT];
+    // 3. Reconstruct via unit-renormalized W^T bq (eliminates 12.8% orthogonal-projection radial shrinkage)
+    let mut z_dir = [0.0f64; BSQ_FEAT];
+    let mut dir_norm2 = 0.0;
     for c in 0..BSQ_FEAT {
         let mut dot = 0.0;
         for r in 0..BSQ_DIM {
             dot += proj[r][c] * bq[r];
         }
-        z_hat[c] = dot * scale;
+        z_dir[c] = dot;
+        dir_norm2 += dot * dot;
+    }
+    let dir_norm = dir_norm2.sqrt();
+    let mut z_hat = [0.0f64; BSQ_FEAT];
+    if scale > 1e-12 && dir_norm > 1e-12 {
+        let gain = scale / dir_norm;
+        for c in 0..BSQ_FEAT {
+            z_hat[c] = z_dir[c] * gain;
+        }
     }
 
     let open = (z_hat[0] * std[0] + mean[0]).max(1e-12);
@@ -227,7 +210,7 @@ fn quantize_one(
     let volume = (z_hat[4] * std[4] + mean[4]).exp().saturating_sub_f64_1();
     let amount = (z_hat[5] * std[5] + mean[5]).exp().saturating_sub_f64_1();
 
-    let rec = Candle::with_meta(open, high, low, close, volume, amount, 60.0, 0.0);
+    let rec = Candle::with_meta(open, high, low, close, volume, amount, duration_secs, ofi);
     (s1, s2, scale, rec)
 }
 

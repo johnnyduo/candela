@@ -145,8 +145,8 @@ pub fn compose_elem(a: &CanonicalElem, b: &CanonicalElem) -> CanonicalElem {
     if b.is_identity {
         return *a;
     }
-    let w1 = a.volume.max(1.0);
-    let w2 = b.volume.max(1.0);
+    let w1 = a.ofi_den.max(0.0);
+    let w2 = b.ofi_den.max(0.0);
     let bar = compose_canonical(&a.bar, &b.bar, w1, w2);
     let ofi_num = a.ofi_num + b.ofi_num;
     let ofi_den = a.ofi_den + b.ofi_den;

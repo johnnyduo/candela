@@ -2,8 +2,24 @@
   "name": "@candela/tcs1",
   "version": "1.1.0",
   "type": "module",
-  "description": "TCS-1 canonical arbitrage-free multi-resolution financial chart tokenizer (WASM + TypeScript/JS).",
+  "description": "Candela (TCS-1) canonical arbitrage-free multi-resolution financial chart tokenizer (WASM + TypeScript/JS).",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    }
+  },
+  "files": [
+    "src/",
+    "tokcandle.wasm"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/johnnyduo/candela.git",
+    "directory": "bindings/ts"
+  },
+  "homepage": "https://github.com/johnnyduo/candela",
   "license": "Apache-2.0"
 }

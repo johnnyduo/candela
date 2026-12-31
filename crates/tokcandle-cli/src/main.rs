@@ -1,10 +1,12 @@
 //! Standalone zero-dependency CLI for TCS-1 v1.1.0 (`tokcandle`).
-//! Subcommands: encode, decode, stream-encode, stream-decode, convert, aggregate,
-//! export, forecast, backtest, bench.
+//! Subcommands: version, encode, decode, stream-encode, stream-decode, convert, aggregate,
+//! export, forecast, backtest, bench, eval-csv, eval-panel3d.
 
 use std::env;
+use std::fmt::Write as FmtWrite;
 use std::fs;
 use std::io::{self, BufRead, Write};
+use std::process;
 use std::time::Instant;
 use tokcandle_core::{
     aggregate_candles_monoid, competitor_roundtrip, convert_chart, decode_kbin, decode_stream,
@@ -15,14 +17,44 @@ use tokcandle_core::{
     SIGMA_INIT, TCS_VERSION,
 };
 
+struct CliErr {
+    code: i32,
+    msg: String,
+}
+
+impl CliErr {
+    fn usage(msg: impl Into<String>) -> Self {
+        Self { code: 2, msg: msg.into() }
+    }
+    fn runtime(msg: impl Into<String>) -> Self {
+        Self { code: 1, msg: msg.into() }
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if let Err(err) = run(&args) {
+        if !err.msg.is_empty() {
+            eprintln!("error: {}", err.msg);
+        }
+        process::exit(err.code);
+    }
+}
+
+fn run(args: &[String]) -> Result<(), CliErr> {
     if args.len() < 2 {
         print_usage();
-        return;
+        return Err(CliErr::usage(""));
     }
     match args[1].as_str() {
-        "version" | "--version" | "-V" => println!("tokcandle TCS-1 v{TCS_VERSION}"),
+        "help" | "--help" | "-h" => {
+            print_usage();
+            Ok(())
+        }
+        "version" | "--version" | "-V" => {
+            println!("tokcandle TCS-1 v{TCS_VERSION}");
+            Ok(())
+        }
         "encode" => cmd_encode(&args[2..]),
         "decode" => cmd_decode(&args[2..]),
         "stream-encode" => cmd_stream_encode(),
@@ -35,13 +67,16 @@ fn main() {
         "bench" => cmd_bench(&args[2..]),
         "eval-csv" => cmd_eval_csv(&args[2..]),
         "eval-panel3d" => cmd_eval_panel3d(&args[2..]),
-        _ => print_usage(),
+        other => {
+            print_usage();
+            Err(CliErr::usage(format!("unknown subcommand: {other}")))
+        }
     }
 }
 
 fn print_usage() {
     eprintln!(
-        "tokcandle v{TCS_VERSION} — TCS-1 Canonical Financial Chart Tokenizer (1D-4D)\n\
+        "tokcandle v{TCS_VERSION} — Candela TCS-1 Canonical Financial Chart Tokenizer (1D-4D)\n\
          Usage:\n\
          \x20 tokcandle encode <in.csv> <out.kbin> [--chart <type>] [--lossless]\n\
          \x20 tokcandle decode <in.kbin> <out.csv> [--tier 0|1|2] [--lossless]\n\
@@ -53,179 +88,418 @@ fn print_usage() {
          \x20 tokcandle forecast [--bars 2048] [--horizon 24] [--paths 512] [--regime 0|1|2]\n\
          \x20 tokcandle backtest [--bars 50000] [--strats 1000] [--cost-bps 2.0] [--threads 4]\n\
          \x20 tokcandle bench [--json]\n\
-         \x20 tokcandle eval-csv <in.csv> [--json] [--charts] [--backtest-strats 500] [--forecast]\n\
+         \x20 tokcandle eval-csv <in.csv> [--json] [--charts] [--backtest-strats 500] [--bars-per-year 252] [--forecast]\n\
          \x20 tokcandle eval-panel3d <a.csv> <b.csv> <c.csv> <d.csv> [--btc5m <f>] [--btc15m <f>] [--json]"
     );
 }
 
 fn parse_csv_line(line: &str) -> Option<Candle> {
     let trimmed = line.trim();
-    if trimmed.is_empty() || trimmed.starts_with('#') { return None; }
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
     let cols: Vec<&str> = trimmed.split(',').map(|s| s.trim()).collect();
-    if cols.len() < 4 { return None; }
-    // Skip header lines or leading timestamp column (e.g. Binance `timestamp_ms,open,high,low,close,...`)
+    if cols.len() < 4 {
+        return None;
+    }
+    // Skip leading timestamp column only when non-numeric (ISO date), Binance 9+ col layout,
+    // or >=6 columns with a Unix-epoch magnitude (>=1e9, e.g. seconds/milliseconds since 2001).
     let first_num = cols[0].parse::<f64>().ok();
     let offset = match first_num {
         None => 1,
-        Some(v) if cols.len() >= 9 || (v > 1e8 && cols.len() >= 5) => 1,
+        Some(v) if cols.len() >= 9 || (cols.len() >= 6 && v >= 1e9) => 1,
         Some(_) => 0,
     };
-    if cols.len() < offset + 4 { return None; }
+    if cols.len() < offset + 4 {
+        return None;
+    }
     let open = cols[offset].parse::<f64>().ok()?;
     let high = cols[offset + 1].parse::<f64>().ok()?;
     let low = cols[offset + 2].parse::<f64>().ok()?;
     let close = cols[offset + 3].parse::<f64>().ok()?;
     let volume = cols.get(offset + 4).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-    let amount = cols.get(offset + 5).and_then(|s| s.parse::<f64>().ok()).unwrap_or_else(|| volume * 0.5 * (open + close));
+    let amount = cols
+        .get(offset + 5)
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or_else(|| volume * 0.5 * (open + close));
     let duration_secs = cols.get(offset + 6).and_then(|s| s.parse::<f64>().ok()).unwrap_or(60.0);
     let ofi = cols.get(offset + 7).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
     Some(Candle::with_meta(open, high, low, close, volume, amount, duration_secs, ofi))
 }
 
-fn parse_csv(path: &str) -> Vec<Candle> {
-    let text = fs::read_to_string(path).expect("failed to read input CSV");
-    text.lines().filter_map(parse_csv_line).collect()
+fn parse_csv(path: &str) -> Result<Vec<Candle>, CliErr> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| CliErr::runtime(format!("failed to read input CSV '{path}': {e}")))?;
+    Ok(text.lines().filter_map(parse_csv_line).collect())
 }
 
-fn write_csv(path: &str, bars: &[Candle]) {
-    let mut s = String::with_capacity(bars.len() * 64 + 64);
+fn write_csv(path: &str, bars: &[Candle]) -> Result<(), CliErr> {
+    let mut s = String::with_capacity(bars.len().saturating_mul(72) + 64);
     s.push_str("open,high,low,close,volume,amount\n");
     for c in bars {
-        s.push_str(&format!("{:.8},{:.8},{:.8},{:.8},{:.4},{:.4}\n", c.open, c.high, c.low, c.close, c.volume, c.amount));
+        let _ = writeln!(s, "{},{},{},{},{},{}", c.open, c.high, c.low, c.close, c.volume, c.amount);
     }
-    fs::write(path, s).expect("failed to write output CSV");
+    fs::write(path, s)
+        .map_err(|e| CliErr::runtime(format!("failed to write output CSV '{path}': {e}")))
 }
 
-fn get_flag_val<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
-    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].as_str())
+fn validate_path_arg<'a>(arg: &'a str, label: &str) -> Result<&'a str, CliErr> {
+    if arg.is_empty() || arg.starts_with('-') {
+        return Err(CliErr::usage(format!(
+            "expected file path for {label}, got '{arg}'"
+        )));
+    }
+    Ok(arg)
 }
 
-fn cmd_stream_encode() {
+fn get_flag_val<'a>(args: &'a [String], flag: &str) -> Result<Option<&'a str>, CliErr> {
+    for (i, a) in args.iter().enumerate() {
+        if a == flag {
+            let val = args
+                .get(i + 1)
+                .ok_or_else(|| CliErr::usage(format!("missing value for {flag}")))?;
+            return Ok(Some(val.as_str()));
+        }
+    }
+    Ok(None)
+}
+
+fn parse_tier_flag(args: &[String]) -> Result<Tier, CliErr> {
+    match get_flag_val(args, "--tier")? {
+        None => Ok(Tier::T2),
+        Some("0") => Ok(Tier::T0),
+        Some("1") => Ok(Tier::T1),
+        Some("2") => Ok(Tier::T2),
+        Some(v) => Err(CliErr::usage(format!("invalid --tier '{v}' (expected 0, 1, or 2)"))),
+    }
+}
+
+fn parse_chart_flag(args: &[String], default: ChartType) -> Result<ChartType, CliErr> {
+    match get_flag_val(args, "--chart")? {
+        None => Ok(default),
+        Some(s) => ChartType::from_str_name(s)
+            .ok_or_else(|| CliErr::usage(format!("unknown --chart type '{s}'"))),
+    }
+}
+
+fn parse_usize_flag(args: &[String], flag: &str, default: usize, min: usize) -> Result<usize, CliErr> {
+    match get_flag_val(args, flag)? {
+        None => Ok(default),
+        Some(s) => {
+            let v = s
+                .parse::<usize>()
+                .map_err(|_| CliErr::usage(format!("invalid integer for {flag}: '{s}'")))?;
+            if v < min {
+                return Err(CliErr::usage(format!("{flag} must be >= {min} (got {v})")));
+            }
+            Ok(v)
+        }
+    }
+}
+
+fn parse_f64_flag(args: &[String], flag: &str, default: f64) -> Result<f64, CliErr> {
+    match get_flag_val(args, flag)? {
+        None => Ok(default),
+        Some(s) => {
+            let v = s
+                .parse::<f64>()
+                .map_err(|_| CliErr::usage(format!("invalid float for {flag}: '{s}'")))?;
+            if !v.is_finite() {
+                return Err(CliErr::usage(format!("{flag} must be finite (got '{s}')")));
+            }
+            Ok(v)
+        }
+    }
+}
+
+fn handle_write(res: io::Result<()>) -> Result<bool, CliErr> {
+    match res {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        Err(e) => Err(CliErr::runtime(format!("stdout write error: {e}"))),
+    }
+}
+
+fn cmd_stream_encode() -> Result<(), CliErr> {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = io::BufWriter::new(stdout.lock());
     let mut enc = StreamingEncoder::new(SIGMA_INIT, 60.0);
     let mut header_emitted = false;
-    for line in stdin.lock().lines().map_while(Result::ok) {
+    for line in stdin.lock().lines() {
+        let line = line.map_err(|e| CliErr::runtime(format!("stdin read error: {e}")))?;
         if let Some(c) = parse_csv_line(&line) {
             let tok = enc.push(&c);
             if !header_emitted {
                 let (ac, asig, avol) = enc.anchor();
-                let _ = writeln!(out, "#TCS1_ANCHOR,{ac:.12},{asig:.12},{avol:.12}");
+                if !handle_write(writeln!(out, "#TCS1_ANCHOR,{ac},{asig},{avol}"))? {
+                    return Ok(());
+                }
                 header_emitted = true;
             }
-            let _ = writeln!(out, "{:016x}", tok.0);
+            if !handle_write(writeln!(out, "{:016x}", tok.0))? {
+                return Ok(());
+            }
         }
     }
-    let _ = out.flush();
+    handle_write(out.flush())?;
+    Ok(())
 }
 
-fn cmd_stream_decode(args: &[String]) {
-    let tier = get_flag_val(args, "--tier").and_then(|s| s.parse::<u8>().ok()).map(Tier::from_u8).unwrap_or(Tier::T2);
+fn cmd_stream_decode(args: &[String]) -> Result<(), CliErr> {
+    let tier = parse_tier_flag(args)?;
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = io::BufWriter::new(stdout.lock());
     let mut dec: Option<StreamingDecoder> = None;
-    let _ = writeln!(out, "open,high,low,close,volume,amount");
-    for line in stdin.lock().lines().map_while(Result::ok) {
+    if !handle_write(writeln!(out, "open,high,low,close,volume,amount"))? {
+        return Ok(());
+    }
+    for line in stdin.lock().lines() {
+        let line = line.map_err(|e| CliErr::runtime(format!("stdin read error: {e}")))?;
         let t = line.trim();
-        if t.is_empty() { continue; }
-        if let Some(rest) = t.strip_prefix("#TCS1_ANCHOR,") {
-            let parts: Vec<f64> = rest.split(',').filter_map(|p| p.parse().ok()).collect();
-            if parts.len() >= 3 {
-                dec = Some(StreamingDecoder::new(parts[0], parts[1], parts[2], 60.0, tier));
-            }
+        if t.is_empty() {
             continue;
         }
-        if let (Some(ref mut d), Ok(val)) = (&mut dec, u64::from_str_radix(t, 16)) {
+        if let Some(rest) = t.strip_prefix("#TCS1_ANCHOR,") {
+            let parts: Vec<f64> = rest.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+            if parts.len() < 3
+                || !parts[0].is_finite()
+                || parts[0] <= 0.0
+                || !parts[1].is_finite()
+                || parts[1] <= 0.0
+                || !parts[2].is_finite()
+                || parts[2] < 0.0
+            {
+                return Err(CliErr::runtime("invalid #TCS1_ANCHOR header (require positive close & sigma, non-negative volume)"));
+            }
+            dec = Some(StreamingDecoder::new(parts[0], parts[1], parts[2], 60.0, tier));
+            continue;
+        }
+        if t.starts_with('#') {
+            continue;
+        }
+        let hex = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
+        if let Some(ref mut d) = dec {
+            let val = u64::from_str_radix(hex, 16)
+                .map_err(|_| CliErr::runtime(format!("invalid hex KToken64: '{t}'")))?;
             let c = d.push(KToken64(val));
-            let _ = writeln!(out, "{:.8},{:.8},{:.8},{:.8},{:.4},{:.4}", c.open, c.high, c.low, c.close, c.volume, c.amount);
+            if !handle_write(writeln!(
+                out,
+                "{},{},{},{},{},{}",
+                c.open, c.high, c.low, c.close, c.volume, c.amount
+            ))? {
+                return Ok(());
+            }
+        } else {
+            return Err(CliErr::runtime("received token before #TCS1_ANCHOR header"));
         }
     }
-    let _ = out.flush();
+    handle_write(out.flush())?;
+    Ok(())
 }
 
-fn cmd_encode(args: &[String]) {
-    if args.len() < 2 { eprintln!("Usage: tokcandle encode <in.csv> <out.kbin> [--chart <type>] [--lossless]"); return; }
-    let bars = parse_csv(&args[0]);
-    let chart = get_flag_val(args, "--chart").and_then(ChartType::from_str_name).unwrap_or(ChartType::Ohlcv);
-    let lossless = args.iter().any(|a| a == "--lossless");
+fn cmd_encode(args: &[String]) -> Result<(), CliErr> {
+    if args.len() < 2 {
+        return Err(CliErr::usage(
+            "Usage: tokcandle encode <in.csv> <out.kbin> [--chart <type>] [--lossless]",
+        ));
+    }
+    let in_path = validate_path_arg(&args[0], "<in.csv>")?;
+    let out_path = validate_path_arg(&args[1], "<out.kbin>")?;
+    let bars = parse_csv(in_path)?;
+    if bars.is_empty() {
+        return Err(CliErr::runtime(format!("no valid OHLCV rows found in '{in_path}'")));
+    }
+    let chart = parse_chart_flag(&args[2..], ChartType::Ohlcv)?;
+    let lossless = args[2..].iter().any(|a| a == "--lossless");
     let conv = convert_chart(&bars, chart, 0.0);
     let kbin = encode_kbin(&conv, chart, SIGMA_INIT, 60.0, 1024, lossless);
-    fs::write(&args[1], &kbin).expect("failed to write kbin");
-    println!("Encoded {} {} bars -> {} bytes ({:.2} B/bar)", conv.len(), chart.name(), kbin.len(), kbin.len() as f64 / conv.len().max(1) as f64);
+    fs::write(out_path, &kbin)
+        .map_err(|e| CliErr::runtime(format!("failed to write kbin '{out_path}': {e}")))?;
+    println!(
+        "Encoded {} {} bars -> {} bytes ({:.2} B/bar)",
+        conv.len(),
+        chart.name(),
+        kbin.len(),
+        kbin.len() as f64 / conv.len().max(1) as f64
+    );
+    Ok(())
 }
 
-fn cmd_decode(args: &[String]) {
-    if args.len() < 2 { eprintln!("Usage: tokcandle decode <in.kbin> <out.csv> [--tier 0|1|2] [--lossless]"); return; }
-    let bytes = fs::read(&args[0]).expect("failed to read kbin");
-    let tier = get_flag_val(args, "--tier").and_then(|s| s.parse::<u8>().ok()).map(Tier::from_u8).unwrap_or(Tier::T2);
-    let lossless = args.iter().any(|a| a == "--lossless");
-    let (chart, bars) = decode_kbin(&bytes, tier, lossless).expect("invalid kbin");
-    write_csv(&args[1], &bars);
-    println!("Decoded {} {} bars (tier {:?}, lossless={})", bars.len(), chart.name(), tier, lossless);
+fn cmd_decode(args: &[String]) -> Result<(), CliErr> {
+    if args.len() < 2 {
+        return Err(CliErr::usage(
+            "Usage: tokcandle decode <in.kbin> <out.csv> [--tier 0|1|2] [--lossless]",
+        ));
+    }
+    let in_path = validate_path_arg(&args[0], "<in.kbin>")?;
+    let out_path = validate_path_arg(&args[1], "<out.csv>")?;
+    let bytes = fs::read(in_path)
+        .map_err(|e| CliErr::runtime(format!("failed to read kbin '{in_path}': {e}")))?;
+    let tier = parse_tier_flag(&args[2..])?;
+    let lossless = args[2..].iter().any(|a| a == "--lossless");
+    let (chart, bars) = decode_kbin(&bytes, tier, lossless)
+        .map_err(|e| CliErr::runtime(format!("invalid kbin '{in_path}': {e}")))?;
+    write_csv(out_path, &bars)?;
+    println!(
+        "Decoded {} {} bars (tier {:?}, lossless={})",
+        bars.len(),
+        chart.name(),
+        tier,
+        lossless
+    );
+    Ok(())
 }
 
-fn cmd_convert(args: &[String]) {
-    if args.len() < 2 { eprintln!("Usage: tokcandle convert <in.csv> <out.csv> --chart <type> [--param <f64>]"); return; }
-    let bars = parse_csv(&args[0]);
-    let chart = get_flag_val(args, "--chart").and_then(ChartType::from_str_name).unwrap_or(ChartType::Renko);
-    let param = get_flag_val(args, "--param").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+fn cmd_convert(args: &[String]) -> Result<(), CliErr> {
+    if args.len() < 2 {
+        return Err(CliErr::usage(
+            "Usage: tokcandle convert <in.csv> <out.csv> --chart <type> [--param <f64>]",
+        ));
+    }
+    let in_path = validate_path_arg(&args[0], "<in.csv>")?;
+    let out_path = validate_path_arg(&args[1], "<out.csv>")?;
+    let bars = parse_csv(in_path)?;
+    if bars.is_empty() {
+        return Err(CliErr::runtime(format!("no valid OHLCV rows found in '{in_path}'")));
+    }
+    let chart = parse_chart_flag(&args[2..], ChartType::Renko)?;
+    let param = parse_f64_flag(&args[2..], "--param", 0.0)?;
     let conv = convert_chart(&bars, chart, param);
-    write_csv(&args[1], &conv);
+    write_csv(out_path, &conv)?;
     println!("Converted {} -> {} {} bars", bars.len(), conv.len(), chart.name());
+    Ok(())
 }
 
-fn cmd_aggregate(args: &[String]) {
-    if args.len() < 2 { eprintln!("Usage: tokcandle aggregate <in.csv> <out.csv> --factor <k>"); return; }
-    let bars = parse_csv(&args[0]);
-    let factor = get_flag_val(args, "--factor").and_then(|s| s.parse::<usize>().ok()).unwrap_or(5);
+fn cmd_aggregate(args: &[String]) -> Result<(), CliErr> {
+    if args.len() < 2 {
+        return Err(CliErr::usage(
+            "Usage: tokcandle aggregate <in.csv> <out.csv> --factor <k>",
+        ));
+    }
+    let in_path = validate_path_arg(&args[0], "<in.csv>")?;
+    let out_path = validate_path_arg(&args[1], "<out.csv>")?;
+    let bars = parse_csv(in_path)?;
+    if bars.is_empty() {
+        return Err(CliErr::runtime(format!("no valid OHLCV rows found in '{in_path}'")));
+    }
+    let factor = parse_usize_flag(&args[2..], "--factor", 5, 1)?;
     let agg = aggregate_candles_monoid(&bars, factor);
-    write_csv(&args[1], &agg);
+    write_csv(out_path, &agg)?;
     println!("Aggregated {} -> {} bars (exact monoid factor={factor})", bars.len(), agg.len());
+    Ok(())
 }
 
-fn cmd_export(args: &[String]) {
-    if args.is_empty() { eprintln!("Usage: tokcandle export <in.csv> --format lightweight|echarts|plotly|uplot|highcharts"); return; }
-    let bars = parse_csv(&args[0]);
-    let fmt = get_flag_val(args, "--format").and_then(ChartLibFormat::from_str_name).unwrap_or(ChartLibFormat::LightweightCharts);
+fn cmd_export(args: &[String]) -> Result<(), CliErr> {
+    if args.is_empty() {
+        return Err(CliErr::usage(
+            "Usage: tokcandle export <in.csv> --format lightweight|echarts|plotly|uplot|highcharts",
+        ));
+    }
+    let in_path = validate_path_arg(&args[0], "<in.csv>")?;
+    let bars = parse_csv(in_path)?;
+    let fmt = match get_flag_val(&args[1..], "--format")? {
+        None => ChartLibFormat::LightweightCharts,
+        Some(s) => ChartLibFormat::from_str_name(s)
+            .ok_or_else(|| CliErr::usage(format!("unknown --format '{s}' (expected lightweight|echarts|plotly|uplot|highcharts)")))?,
+    };
     println!("{}", export_chart_json(&bars, fmt, 1_700_000_000, 60));
+    Ok(())
 }
 
-fn cmd_forecast(args: &[String]) {
-    let n = get_flag_val(args, "--bars").and_then(|s| s.parse().ok()).unwrap_or(2048);
-    let horizon = get_flag_val(args, "--horizon").and_then(|s| s.parse().ok()).unwrap_or(24);
-    let paths = get_flag_val(args, "--paths").and_then(|s| s.parse().ok()).unwrap_or(512);
-    let regime = get_flag_val(args, "--regime").and_then(|s| s.parse().ok()).unwrap_or(0u8);
-    let bars = generate_regime(n, MarketRegime::from_u8(regime), 100.0, 2026);
+fn cmd_forecast(args: &[String]) -> Result<(), CliErr> {
+    let n = parse_usize_flag(args, "--bars", 2048, 1)?;
+    let horizon = parse_usize_flag(args, "--horizon", 24, 1)?;
+    let paths = parse_usize_flag(args, "--paths", 512, 1)?;
+    let regime_id = parse_usize_flag(args, "--regime", 0, 0)?;
+    if regime_id > 2 {
+        return Err(CliErr::usage(format!("invalid --regime {regime_id} (expected 0, 1, or 2)")));
+    }
+    let bars = generate_regime(n, MarketRegime::from_u8(regime_id as u8), 100.0, 2026);
     let t0 = Instant::now();
     let fc = forecast_mc(&bars, horizon, paths, 60.0, 42);
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     println!(
         "HAR-RV+CTW Forecast {} steps x {} paths in {:.2} ms | median[H]={:.4} [P05={:.4}, P95={:.4}] VaR95={:.2}% CVaR95={:.2}% R2={:.3}",
-        horizon, paths, ms, fc.median[horizon - 1], fc.p05[horizon - 1], fc.p95[horizon - 1],
-        fc.var95_pct * 100.0, fc.cvar95_pct * 100.0, fc.har_r2
+        horizon,
+        paths,
+        ms,
+        fc.median[horizon - 1],
+        fc.p05[horizon - 1],
+        fc.p95[horizon - 1],
+        fc.var95_pct * 100.0,
+        fc.cvar95_pct * 100.0,
+        fc.har_r2
     );
+    Ok(())
 }
 
-fn cmd_backtest(args: &[String]) {
-    let n = get_flag_val(args, "--bars").and_then(|s| s.parse().ok()).unwrap_or(50_000);
-    let strats = get_flag_val(args, "--strats").and_then(|s| s.parse().ok()).unwrap_or(1000);
-    let cost_bps = get_flag_val(args, "--cost-bps").and_then(|s| s.parse().ok()).unwrap_or(2.0);
-    let threads = get_flag_val(args, "--threads").and_then(|s| s.parse().ok()).unwrap_or(4);
+fn cmd_backtest(args: &[String]) -> Result<(), CliErr> {
+    let n = parse_usize_flag(args, "--bars", 50_000, 2)?;
+    let strats = parse_usize_flag(args, "--strats", 1000, 1)?;
+    let cost_bps = parse_f64_flag(args, "--cost-bps", 2.0)?;
+    let threads = parse_usize_flag(args, "--threads", 4, 1)?.min(64);
     let bars = generate_regime(n, MarketRegime::HestonMerton, 100.0, 2026);
     let grid = default_strategy_grid(strats, cost_bps);
     let t0 = Instant::now();
     let res = run_backtest_sweep_parallel(&bars, &grid, 252.0, threads);
     let secs = t0.elapsed().as_secs_f64();
-    let best = res.iter().max_by(|a, b| a.sharpe.partial_cmp(&b.sharpe).unwrap()).unwrap();
+    let best = res
+        .iter()
+        .max_by(|a, b| a.sharpe.total_cmp(&b.sharpe))
+        .ok_or_else(|| CliErr::runtime("backtest returned empty results"))?;
     println!(
         "Backtested {} strats x {} bars ({} threads) in {:.2} ms ({:.2}M strat-bars/s) | best Sharpe={:.3}",
-        strats, n, threads, secs * 1000.0, (strats as f64 * n as f64) / secs / 1e6, best.sharpe
+        strats,
+        n,
+        threads,
+        secs * 1000.0,
+        (strats as f64 * n as f64) / secs / 1e6,
+        best.sharpe
     );
+    Ok(())
 }
 
-fn cmd_bench(args: &[String]) {
+struct ByteCounter(usize);
+impl FmtWrite for ByteCounter {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.0 += s.len();
+        Ok(())
+    }
+}
+
+fn measure_csv_bytes(bars: &[Candle]) -> usize {
+    let mut cnt = ByteCounter("open,high,low,close,volume,amount\n".len());
+    for c in bars {
+        let _ = writeln!(
+            cnt,
+            "{:.6},{:.6},{:.6},{:.6},{:.2},{:.2}",
+            c.open, c.high, c.low, c.close, c.volume, c.amount
+        );
+    }
+    cnt.0
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn cmd_bench(args: &[String]) -> Result<(), CliErr> {
     let json = args.iter().any(|a| a == "--json");
     let n_fid = 10_000usize;
     let regimes = [
@@ -263,7 +537,6 @@ fn cmd_bench(args: &[String]) {
             mse_ratio, rmse_ratio, tcs_crash_bps, bsq_crash_bps
         ));
 
-        // All 4 worldwide competitor baselines on every regime
         for kind in [
             CompetitorKind::KronosBsq20,
             CompetitorKind::ChronosBin4096,
@@ -291,11 +564,12 @@ fn cmd_bench(args: &[String]) {
             let ent = tm.entropy_rate_bits();
             let kbin_std = encode_kbin(&bars, ChartType::Ohlcv, SIGMA_INIT, 60.0, 1024, false);
             let kbin_lossless = encode_kbin(&bars, ChartType::Ohlcv, SIGMA_INIT, 60.0, 1024, true);
-            tier_json.push(format!("{{\"tier\":\"T0 (12-bit)\",\"bits\":12,\"bytes_per_bar\":1.5,\"rmse_bps\":{:.4},\"mae_bps\":{:.4},\"gk_vol_err_pct\":{:.4},\"rs_vol_err_pct\":{:.4},\"arb_viol_pct\":{:.4},\"entropy_bits\":{:.4}}}", r0.rmse_bps, r0.mae_bps, r0.gk_vol_err_pct, r0.rs_vol_err_pct, r0.arbitrage_violation_rate * 100.0, ent));
-            tier_json.push(format!("{{\"tier\":\"T0+T1 (32-bit)\",\"bits\":32,\"bytes_per_bar\":4.0,\"rmse_bps\":{:.4},\"mae_bps\":{:.4},\"gk_vol_err_pct\":{:.4},\"rs_vol_err_pct\":{:.4},\"arb_viol_pct\":{:.4},\"entropy_bits\":{:.4}}}", r1.rmse_bps, r1.mae_bps, r1.gk_vol_err_pct, r1.rs_vol_err_pct, r1.arbitrage_violation_rate * 100.0, ent));
-            tier_json.push(format!("{{\"tier\":\"T0+T1+T2 (64-bit)\",\"bits\":64,\"bytes_per_bar\":{:.4},\"rmse_bps\":{:.4},\"mae_bps\":{:.4},\"gk_vol_err_pct\":{:.4},\"rs_vol_err_pct\":{:.4},\"arb_viol_pct\":{:.4},\"entropy_bits\":{:.4}}}", kbin_std.len() as f64 / n_fid as f64, r2.rmse_bps, r2.mae_bps, r2.gk_vol_err_pct, r2.rs_vol_err_pct, r2.arbitrage_violation_rate * 100.0, ent));
-            tier_json.push(format!("{{\"tier\":\"TCS-1 Lossless\",\"bits\":576,\"bytes_per_bar\":{:.4},\"rmse_bps\":0.0,\"mae_bps\":0.0,\"gk_vol_err_pct\":0.0,\"rs_vol_err_pct\":0.0,\"arb_viol_pct\":0.0,\"entropy_bits\":{:.4}}}", kbin_lossless.len() as f64 / n_fid as f64, ent));
-            tier_json.push(format!("{{\"tier\":\"Kronos-style BSQ (20-bit)\",\"bits\":20,\"bytes_per_bar\":2.5,\"rmse_bps\":{:.4},\"mae_bps\":{:.4},\"gk_vol_err_pct\":{:.4},\"rs_vol_err_pct\":{:.4},\"arb_viol_pct\":{:.4},\"entropy_bits\":0.0}}", rb.rmse_bps, rb.mae_bps, rb.gk_vol_err_pct, rb.rs_vol_err_pct, rb.arbitrage_violation_rate * 100.0));
+            let wire_bpb = kbin_std.len() as f64 / n_fid as f64;
+            tier_json.push(format!("{{\"tier\":\"T0 (12-bit prefix)\",\"bits\":12,\"bytes_per_bar\":1.5,\"wire_bytes_per_bar\":{:.4},\"rmse_bps\":{:.4},\"mae_bps\":{:.4},\"gk_vol_err_pct\":{:.4},\"rs_vol_err_pct\":{:.4},\"arb_viol_pct\":{:.4},\"entropy_bits\":{:.4}}}", wire_bpb, r0.rmse_bps, r0.mae_bps, r0.gk_vol_err_pct, r0.rs_vol_err_pct, r0.arbitrage_violation_rate * 100.0, ent));
+            tier_json.push(format!("{{\"tier\":\"T0+T1 (32-bit prefix)\",\"bits\":32,\"bytes_per_bar\":4.0,\"wire_bytes_per_bar\":{:.4},\"rmse_bps\":{:.4},\"mae_bps\":{:.4},\"gk_vol_err_pct\":{:.4},\"rs_vol_err_pct\":{:.4},\"arb_viol_pct\":{:.4},\"entropy_bits\":{:.4}}}", wire_bpb, r1.rmse_bps, r1.mae_bps, r1.gk_vol_err_pct, r1.rs_vol_err_pct, r1.arbitrage_violation_rate * 100.0, ent));
+            tier_json.push(format!("{{\"tier\":\"T0+T1+T2 (64-bit full)\",\"bits\":64,\"bytes_per_bar\":{:.4},\"wire_bytes_per_bar\":{:.4},\"rmse_bps\":{:.4},\"mae_bps\":{:.4},\"gk_vol_err_pct\":{:.4},\"rs_vol_err_pct\":{:.4},\"arb_viol_pct\":{:.4},\"entropy_bits\":{:.4}}}", wire_bpb, wire_bpb, r2.rmse_bps, r2.mae_bps, r2.gk_vol_err_pct, r2.rs_vol_err_pct, r2.arbitrage_violation_rate * 100.0, ent));
+            tier_json.push(format!("{{\"tier\":\"TCS-1 Lossless\",\"bits\":576,\"bytes_per_bar\":{:.4},\"wire_bytes_per_bar\":{:.4},\"rmse_bps\":0.0,\"mae_bps\":0.0,\"gk_vol_err_pct\":0.0,\"rs_vol_err_pct\":0.0,\"arb_viol_pct\":0.0,\"entropy_bits\":{:.4}}}", kbin_lossless.len() as f64 / n_fid as f64, kbin_lossless.len() as f64 / n_fid as f64, ent));
+            tier_json.push(format!("{{\"tier\":\"BSQ-20b Proxy (20-bit)\",\"bits\":20,\"bytes_per_bar\":2.5,\"wire_bytes_per_bar\":2.5,\"rmse_bps\":{:.4},\"mae_bps\":{:.4},\"gk_vol_err_pct\":{:.4},\"rs_vol_err_pct\":{:.4},\"arb_viol_pct\":{:.4},\"entropy_bits\":0.0}}", rb.rmse_bps, rb.mae_bps, rb.gk_vol_err_pct, rb.rs_vol_err_pct, rb.arbitrage_violation_rate * 100.0));
         }
     }
 
@@ -315,7 +589,7 @@ fn cmd_bench(args: &[String]) {
         ));
     }
 
-    // Throughput scaling
+    // Throughput scaling (measuring exact formatted CSV byte count)
     let mut scale_json = Vec::new();
     for &n in &[512usize, 2048, 100_000, 1_000_000] {
         let bars = generate_regime(n, MarketRegime::HestonMerton, 100.0, 42);
@@ -323,14 +597,18 @@ fn cmd_bench(args: &[String]) {
         let iters = if n <= 2048 { 200 } else if n <= 100_000 { 5 } else { 1 };
         let t_enc = Instant::now();
         let mut last_enc = None;
-        for _ in 0..iters { last_enc = Some(encode_stream(&bars, SIGMA_INIT, 60.0, 1024, false)); }
+        for _ in 0..iters {
+            last_enc = Some(encode_stream(&bars, SIGMA_INIT, 60.0, 1024, false));
+        }
         let enc_secs = t_enc.elapsed().as_secs_f64() / iters as f64;
         let enc = last_enc.unwrap();
         let t_dec = Instant::now();
-        for _ in 0..iters { let _ = decode_stream(&enc.tokens, enc.anchor_close, enc.anchor_sigma, enc.anchor_volume, 60.0, Tier::T2, &enc.checkpoints); }
+        for _ in 0..iters {
+            let _ = decode_stream(&enc.tokens, enc.anchor_close, enc.anchor_sigma, enc.anchor_volume, 60.0, Tier::T2, &enc.checkpoints);
+        }
         let dec_secs = t_dec.elapsed().as_secs_f64() / iters as f64;
         let kbin_bytes = 56 + enc.checkpoints.len() * 32 + n * 8;
-        let raw_csv_bytes = n * 68;
+        let raw_csv_bytes = measure_csv_bytes(&bars);
         scale_json.push(format!(
             "{{\"n\":{},\"encode_ms\":{:.4},\"encode_bars_per_sec\":{:.0},\"decode_ms\":{:.4},\"decode_bars_per_sec\":{:.0},\"kbin_bytes\":{},\"raw_f64_bytes\":{},\"raw_csv_bytes\":{},\"bytes_per_bar\":{:.3},\"ratio_vs_csv\":{:.2}}}",
             n, enc_secs * 1000.0, n as f64 / enc_secs, dec_secs * 1000.0, n as f64 / dec_secs,
@@ -339,7 +617,9 @@ fn cmd_bench(args: &[String]) {
     }
 
     // 4D tensor & monoid rollup check
-    let assets: Vec<Vec<Candle>> = (0..4).map(|k| generate_regime(1200, MarketRegime::HestonMerton, 100.0 + k as f64 * 20.0, 500 + k as u64)).collect();
+    let assets: Vec<Vec<Candle>> = (0..4)
+        .map(|k| generate_regime(1200, MarketRegime::HestonMerton, 100.0 + k as f64 * 20.0, 500 + k as u64))
+        .collect();
     let t4 = Tensor4D::build(&assets, &[1, 5, 15, 60], SIGMA_INIT);
     let t4_max_err = t4.verify_consistency(Tier::T2);
     let cov = ledoit_wolf_cov(&assets);
@@ -393,11 +673,20 @@ fn cmd_bench(args: &[String]) {
         let act_ret = (c_h / c0).ln();
         fc_preds.push(pred_ret);
         fc_actuals.push(act_ret);
-        if (pred_ret >= 0.0) == (act_ret >= 0.0) { dir_hits += 1; }
-        if c_h >= fc.p10[hor - 1] && c_h <= fc.p90[hor - 1] { ci80_hits += 1; }
-        if c_h >= fc.p05[hor - 1] && c_h <= fc.p95[hor - 1] { ci90_hits += 1; }
+        if (pred_ret >= 0.0) == (act_ret >= 0.0) {
+            dir_hits += 1;
+        }
+        if c_h >= fc.p10[hor - 1] && c_h <= fc.p90[hor - 1] {
+            ci80_hits += 1;
+        }
+        if c_h >= fc.p05[hor - 1] && c_h <= fc.p95[hor - 1] {
+            ci90_hits += 1;
+        }
         let mut rv = 0.0;
-        for k in idx..idx + hor { let r = (fc_bars[k].close / fc_bars[k - 1].close).ln(); rv += r * r; }
+        for k in idx..idx + hor {
+            let r = (fc_bars[k].close / fc_bars[k - 1].close).ln();
+            rv += r * r;
+        }
         let realized_vol = (rv / hor as f64).sqrt();
         let pred_vol = fc.pred_volatility.iter().sum::<f64>() / hor as f64;
         vol_errs.push((pred_vol - realized_vol).abs());
@@ -426,11 +715,14 @@ fn cmd_bench(args: &[String]) {
     } else {
         println!("TCS-1 v{TCS_VERSION} bench complete. Use --json for structured output.");
     }
+    Ok(())
 }
 
 fn spearman_rank_ic(x: &[f64], y: &[f64]) -> f64 {
     let n = x.len().min(y.len());
-    if n < 3 { return 0.0; }
+    if n < 3 {
+        return 0.0;
+    }
     let rx = ranks(&x[..n]);
     let ry = ranks(&y[..n]);
     let mx = rx.iter().sum::<f64>() / n as f64;
@@ -438,7 +730,9 @@ fn spearman_rank_ic(x: &[f64], y: &[f64]) -> f64 {
     let (mut num, mut dx, mut dy) = (0.0, 0.0, 0.0);
     for i in 0..n {
         let (a, b) = (rx[i] - mx, ry[i] - my);
-        num += a * b; dx += a * a; dy += b * b;
+        num += a * b;
+        dx += a * a;
+        dy += b * b;
     }
     let den = (dx * dy).sqrt();
     if den > 1e-12 { num / den } else { 0.0 }
@@ -446,35 +740,48 @@ fn spearman_rank_ic(x: &[f64], y: &[f64]) -> f64 {
 
 fn ranks(vals: &[f64]) -> Vec<f64> {
     let mut idx: Vec<usize> = (0..vals.len()).collect();
-    idx.sort_by(|&a, &b| vals[a].partial_cmp(&vals[b]).unwrap_or(core::cmp::Ordering::Equal));
+    idx.sort_by(|&a, &b| vals[a].total_cmp(&vals[b]));
     let mut out = vec![0.0; vals.len()];
-    for (r, &i) in idx.iter().enumerate() { out[i] = r as f64; }
+    for (r, &i) in idx.iter().enumerate() {
+        out[i] = r as f64;
+    }
     out
 }
 
 fn fmt_json_f64(v: f64, prec: usize) -> String {
-    if v.is_finite() { format!("{:.prec$}", v) } else { "0".to_string() }
+    if v.is_finite() {
+        format!("{:.prec$}", v)
+    } else {
+        "0".to_string()
+    }
 }
 
-fn cmd_eval_csv(args: &[String]) {
+fn cmd_eval_csv(args: &[String]) -> Result<(), CliErr> {
     if args.is_empty() {
-        eprintln!("Usage: tokcandle eval-csv <in.csv> [--json] [--charts] [--backtest-strats 500] [--forecast]");
-        return;
+        return Err(CliErr::usage(
+            "Usage: tokcandle eval-csv <in.csv> [--json] [--charts] [--backtest-strats 500] [--bars-per-year 252] [--forecast]",
+        ));
     }
-    let path = &args[0];
-    let bars = parse_csv(path);
+    let path = validate_path_arg(&args[0], "<in.csv>")?;
+    let bars = parse_csv(path)?;
     if bars.len() < 16 {
-        eprintln!("eval-csv requires at least 16 valid bars (got {})", bars.len());
-        return;
+        return Err(CliErr::runtime(format!(
+            "eval-csv requires at least 16 valid bars (got {})",
+            bars.len()
+        )));
     }
-    let do_charts = args.iter().any(|a| a == "--charts");
-    let do_forecast = args.iter().any(|a| a == "--forecast");
-    let bt_strats: usize = get_flag_val(args, "--backtest-strats").and_then(|s| s.parse().ok()).unwrap_or(500);
+    let do_charts = args[1..].iter().any(|a| a == "--charts");
+    let do_forecast = args[1..].iter().any(|a| a == "--forecast");
+    let bt_strats = parse_usize_flag(&args[1..], "--backtest-strats", 500, 1)?;
+    let bars_per_year = parse_f64_flag(&args[1..], "--bars-per-year", 252.0)?;
+    if bars_per_year <= 0.0 {
+        return Err(CliErr::usage("--bars-per-year must be positive"));
+    }
     let dt_ref = bars[0].duration_secs.max(1.0);
     let n = bars.len();
 
     let grid = default_strategy_grid(bt_strats, 2.0);
-    let raw_bt = run_backtest_sweep(&bars, &grid, 252.0);
+    let raw_bt = run_backtest_sweep(&bars, &grid, bars_per_year);
     let raw_sharpes: Vec<f64> = raw_bt.iter().map(|m| m.sharpe).collect();
     let mae_of = |a: &[tokcandle_core::BacktestMetrics], b: &[tokcandle_core::BacktestMetrics], f: fn(&tokcandle_core::BacktestMetrics) -> f64| -> f64 {
         a.iter().zip(b.iter()).map(|(x, y)| (f(x) - f(y)).abs()).sum::<f64>() / a.len().max(1) as f64
@@ -483,7 +790,7 @@ fn cmd_eval_csv(args: &[String]) {
     let mut method_rows: Vec<String> = Vec::new();
     let eval_one = |name: &str, bits: u32, rec: &[Candle], elapsed_ms: f64, bytes_per_bar: f64| -> String {
         let em = evaluate_expert_metrics(&bars, rec);
-        let rec_bt = run_backtest_sweep(rec, &grid, 252.0);
+        let rec_bt = run_backtest_sweep(rec, &grid, bars_per_year);
         let rec_sharpes: Vec<f64> = rec_bt.iter().map(|m| m.sharpe).collect();
         let sh_mae = mae_of(&raw_bt, &rec_bt, |m| m.sharpe);
         let sh_rho = spearman_rank_ic(&raw_sharpes, &rec_sharpes);
@@ -510,24 +817,26 @@ fn cmd_eval_csv(args: &[String]) {
     let enc = encode_stream(&bars, SIGMA_INIT, dt_ref, 1024, false);
     let d0 = decode_stream(&enc.tokens, enc.anchor_close, enc.anchor_sigma, enc.anchor_volume, dt_ref, Tier::T0, &enc.checkpoints);
     let ms_t0 = t0.elapsed().as_secs_f64() * 1000.0;
-    method_rows.push(eval_one("tcs1_t0_12b", 12, &d0, ms_t0, 1.5));
+    let kbin_std_len = 56 + enc.checkpoints.len() * 32 + n * 8;
+    let wire_bpb = kbin_std_len as f64 / n as f64;
+    method_rows.push(eval_one("tcs1_t0_12b", 12, &d0, ms_t0, wire_bpb));
 
     let t1 = Instant::now();
     let enc1 = encode_stream(&bars, SIGMA_INIT, dt_ref, 1024, false);
     let d1 = decode_stream(&enc1.tokens, enc1.anchor_close, enc1.anchor_sigma, enc1.anchor_volume, dt_ref, Tier::T1, &enc1.checkpoints);
     let ms_t1 = t1.elapsed().as_secs_f64() * 1000.0;
-    method_rows.push(eval_one("tcs1_t1_32b", 32, &d1, ms_t1, 4.0));
+    method_rows.push(eval_one("tcs1_t1_32b", 32, &d1, ms_t1, wire_bpb));
 
     let t2 = Instant::now();
     let enc2 = encode_stream(&bars, SIGMA_INIT, dt_ref, 1024, false);
     let d2 = decode_stream(&enc2.tokens, enc2.anchor_close, enc2.anchor_sigma, enc2.anchor_volume, dt_ref, Tier::T2, &enc2.checkpoints);
     let ms_t2 = t2.elapsed().as_secs_f64() * 1000.0;
-    let kbin_std_len = 56 + enc2.checkpoints.len() * 32 + n * 8;
-    method_rows.push(eval_one("tcs1_t2_64b", 64, &d2, ms_t2, kbin_std_len as f64 / n as f64));
+    method_rows.push(eval_one("tcs1_t2_64b", 64, &d2, ms_t2, wire_bpb));
 
     let tl = Instant::now();
     let kbin_l = encode_kbin(&bars, ChartType::Ohlcv, SIGMA_INIT, dt_ref, 1024, true);
-    let (_, dl) = decode_kbin(&kbin_l, Tier::T2, true).expect("lossless decode");
+    let (_, dl) = decode_kbin(&kbin_l, Tier::T2, true)
+        .map_err(|e| CliErr::runtime(format!("lossless decode failed: {e}")))?;
     let ms_tl = tl.elapsed().as_secs_f64() * 1000.0;
     method_rows.push(eval_one("tcs1_lossless", 576, &dl, ms_tl, kbin_l.len() as f64 / n as f64));
 
@@ -554,7 +863,9 @@ fn cmd_eval_csv(args: &[String]) {
         for ct_id in 0u8..=11u8 {
             let ct = ChartType::from_u8(ct_id);
             let conv = convert_chart(&bars, ct, 0.0);
-            if conv.is_empty() { continue; }
+            if conv.is_empty() {
+                continue;
+            }
             let enc_c = encode_stream(&conv, SIGMA_INIT, dt_ref, 1024, false);
             let d_t2 = decode_stream(&enc_c.tokens, enc_c.anchor_close, enc_c.anchor_sigma, enc_c.anchor_volume, dt_ref, Tier::T2, &enc_c.checkpoints);
             let d_t1 = decode_stream(&enc_c.tokens, enc_c.anchor_close, enc_c.anchor_sigma, enc_c.anchor_volume, dt_ref, Tier::T1, &enc_c.checkpoints);
@@ -601,11 +912,20 @@ fn cmd_eval_csv(args: &[String]) {
             let ar = (ch / c0).ln();
             fc_preds.push(pr);
             fc_actuals.push(ar);
-            if (pr >= 0.0) == (ar >= 0.0) { dir_hits += 1; }
-            if ch >= fc.p10[hor - 1] && ch <= fc.p90[hor - 1] { ci80 += 1; }
-            if ch >= fc.p05[hor - 1] && ch <= fc.p95[hor - 1] { ci90 += 1; }
+            if (pr >= 0.0) == (ar >= 0.0) {
+                dir_hits += 1;
+            }
+            if ch >= fc.p10[hor - 1] && ch <= fc.p90[hor - 1] {
+                ci80 += 1;
+            }
+            if ch >= fc.p05[hor - 1] && ch <= fc.p95[hor - 1] {
+                ci90 += 1;
+            }
             let mut rv = 0.0;
-            for k in idx..idx + hor { let r = (bars[k].close / bars[k - 1].close).ln(); rv += r * r; }
+            for k in idx..idx + hor {
+                let r = (bars[k].close / bars[k - 1].close).ln();
+                rv += r * r;
+            }
             let realized_vol = (rv / hor as f64).sqrt();
             let pred_vol = fc.pred_volatility.iter().sum::<f64>() / hor as f64;
             vol_errs.push((pred_vol - realized_vol).abs());
@@ -629,27 +949,45 @@ fn cmd_eval_csv(args: &[String]) {
     };
 
     println!(
-        "{{\"file\":\"{}\",\"bars\":{},\"dt_ref\":{},\"backtest_strats\":{},\"methods\":[{}],\"charts\":[{}],\"forecast\":{}}}",
-        path, n, dt_ref, bt_strats, method_rows.join(","), chart_rows.join(","), fc_json
+        "{{\"file\":\"{}\",\"bars\":{},\"dt_ref\":{},\"backtest_strats\":{},\"bars_per_year\":{},\"methods\":[{}],\"charts\":[{}],\"forecast\":{}}}",
+        json_escape(path), n, dt_ref, bt_strats, bars_per_year, method_rows.join(","), chart_rows.join(","), fc_json
     );
+    Ok(())
 }
 
-fn cmd_eval_panel3d(args: &[String]) {
+fn cmd_eval_panel3d(args: &[String]) -> Result<(), CliErr> {
     if args.len() < 4 {
-        eprintln!("Usage: tokcandle eval-panel3d <a.csv> <b.csv> <c.csv> <d.csv> [--btc5m <f>] [--btc15m <f>] [--json]");
-        return;
+        return Err(CliErr::usage(
+            "Usage: tokcandle eval-panel3d <a.csv> <b.csv> <c.csv> <d.csv> [--btc5m <f>] [--btc15m <f>] [--json]",
+        ));
     }
-    let raw_assets: Vec<Vec<Candle>> = args[0..4].iter().map(|p| parse_csv(p)).collect();
+    let mut raw_assets = Vec::with_capacity(4);
+    for (idx, p) in args[0..4].iter().enumerate() {
+        let vp = validate_path_arg(p, &format!("<asset{}.csv>", idx + 1))?;
+        raw_assets.push(parse_csv(vp)?);
+    }
     let min_n = raw_assets.iter().map(|v| v.len()).min().unwrap_or(0);
+    if min_n < 2 {
+        return Err(CliErr::runtime("eval-panel3d requires at least 2 bars per asset CSV"));
+    }
     let assets: Vec<Vec<Candle>> = raw_assets.iter().map(|v| v[v.len() - min_n..].to_vec()).collect();
     let cov_raw = ledoit_wolf_cov(&assets);
 
-    let tcs_assets: Vec<Vec<Candle>> = assets.iter().map(|b| {
-        let e = encode_stream(b, SIGMA_INIT, 60.0, 1024, false);
-        decode_stream(&e.tokens, e.anchor_close, e.anchor_sigma, e.anchor_volume, 60.0, Tier::T2, &e.checkpoints)
-    }).collect();
-    let bsq_assets: Vec<Vec<Candle>> = assets.iter().map(|b| competitor_roundtrip(b, CompetitorKind::KronosBsq20, 64)).collect();
-    let lin_assets: Vec<Vec<Candle>> = assets.iter().map(|b| competitor_roundtrip(b, CompetitorKind::LinearCanonical64, 64)).collect();
+    let tcs_assets: Vec<Vec<Candle>> = assets
+        .iter()
+        .map(|b| {
+            let e = encode_stream(b, SIGMA_INIT, 60.0, 1024, false);
+            decode_stream(&e.tokens, e.anchor_close, e.anchor_sigma, e.anchor_volume, 60.0, Tier::T2, &e.checkpoints)
+        })
+        .collect();
+    let bsq_assets: Vec<Vec<Candle>> = assets
+        .iter()
+        .map(|b| competitor_roundtrip(b, CompetitorKind::KronosBsq20, 64))
+        .collect();
+    let lin_assets: Vec<Vec<Candle>> = assets
+        .iter()
+        .map(|b| competitor_roundtrip(b, CompetitorKind::LinearCanonical64, 64))
+        .collect();
     let cov_tcs = ledoit_wolf_cov(&tcs_assets);
     let cov_bsq = ledoit_wolf_cov(&bsq_assets);
     let cov_lin = ledoit_wolf_cov(&lin_assets);
@@ -661,8 +999,8 @@ fn cmd_eval_panel3d(args: &[String]) {
     // Theorem 6 monoid rollup against official Binance 5m & 15m klines
     let mut rollup_json = Vec::new();
     for (flag, factor, label) in [("--btc5m", 5usize, "5m"), ("--btc15m", 15usize, "15m")] {
-        if let Some(p) = get_flag_val(args, flag) {
-            let official = parse_csv(p);
+        if let Some(p) = get_flag_val(&args[4..], flag)? {
+            let official = parse_csv(p)?;
             let btc1m = &raw_assets[0];
             let agg_raw = aggregate_candles_monoid(btc1m, factor);
             let e1 = encode_stream(btc1m, SIGMA_INIT, 60.0, 1024, false);
@@ -687,4 +1025,5 @@ fn cmd_eval_panel3d(args: &[String]) {
         fmt_json_f64(frob(&cov_raw.corr, &cov_lin.corr), 6),
         rollup_json.join(",")
     );
+    Ok(())
 }

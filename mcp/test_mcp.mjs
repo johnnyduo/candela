@@ -5,12 +5,21 @@ import readline from 'node:readline';
 const proc = spawn('node', ['mcp/server.mjs'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const rl = readline.createInterface({ input: proc.stdout });
 const pending = new Map();
+const nullQueue = [];
 let nextId = 1;
 
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
+  if (msg.id === null) {
+    const res = nullQueue.shift();
+    if (res) res(msg);
+    return;
+  }
   const res = pending.get(msg.id);
-  if (res) { pending.delete(msg.id); res(msg); }
+  if (res) {
+    pending.delete(msg.id);
+    res(msg);
+  }
 });
 
 function call(method, params = {}) {
@@ -18,6 +27,13 @@ function call(method, params = {}) {
   return new Promise((resolve) => {
     pending.set(id, resolve);
     proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+}
+
+function sendRawExpectNull(rawLine) {
+  return new Promise((resolve) => {
+    nullQueue.push(resolve);
+    proc.stdin.write(rawLine + '\n');
   });
 }
 
@@ -68,9 +84,12 @@ assert.equal(convEc.data[0].length, 6);
 const agg = parseTool(await call('tools/call', { name: 'tcs_aggregate_timeframe', arguments: { bars, factor: 5 } }));
 assert.equal(agg.count, 8);
 
-// 5. tcs_forecast_probabilistic
+// 5. tcs_forecast_probabilistic (full quantile fan + pred_volatility)
 const fc = parseTool(await call('tools/call', { name: 'tcs_forecast_probabilistic', arguments: { bars, horizon: 8, num_paths: 64 } }));
 assert.equal(fc.median.length, 8);
+assert.equal(fc.p25.length, 8);
+assert.equal(fc.p75.length, 8);
+assert.equal(fc.pred_volatility.length, 8);
 assert.ok(fc.cvar95_pct >= fc.var95_pct);
 
 // 6. tcs_backtest_matrix
@@ -85,20 +104,31 @@ assert.ok(insp.canonical.u >= 0 && insp.canonical.d >= 0);
 // 8. tcs_benchmark_competitors
 const bench = parseTool(await call('tools/call', { name: 'tcs_benchmark_competitors', arguments: { regime: 1, n: 500 } }));
 assert.equal(bench.results.length, 6);
+assert.equal(bench.results[2].method, 'bsq_20b_proxy');
 
-// Both resources
+// Both resources + unknown resource (-32002)
 const resSpec = await call('resources/read', { uri: 'tcs://spec/tcs1' });
 assert.ok(resSpec.result.contents[0].text.includes('TCS-1'));
 const resBench = await call('resources/read', { uri: 'tcs://benchmarks/results' });
 assert.ok(JSON.parse(resBench.result.contents[0].text).version);
+const badRes = await call('resources/read', { uri: 'tcs://unknown/item' });
+assert.equal(badRes.error.code, -32002);
 
-// Both prompts
-for (const p of prompts.result.prompts) {
-  const got = await call('prompts/get', { name: p.name, arguments: { asset: 'BTCUSD' } });
-  assert.ok(got.result.messages[0].content.text.includes('TCS-1'));
-}
+// Both prompts distinct + unknown prompt (-32602)
+const p1 = await call('prompts/get', { name: 'analyze-market-tokens', arguments: { asset: 'BTCUSD' } });
+assert.ok(p1.result.messages[0].content.text.includes('BTCUSD'));
+const p2 = await call('prompts/get', { name: 'design-quant-backtest', arguments: { horizon: '15m' } });
+assert.ok(p2.result.messages[0].content.text.includes('15m'));
+assert.notEqual(p1.result.messages[0].content.text, p2.result.messages[0].content.text);
+const badPrompt = await call('prompts/get', { name: 'no-such-prompt' });
+assert.equal(badPrompt.error.code, -32602);
 
-// Error paths: unknown method (-32601) and invalid/empty params (-32602)
+// Error paths: parse error (-32700), invalid request (-32600), unknown method (-32601), invalid params (-32602)
+const parseErr = await sendRawExpectNull('{bad json');
+assert.equal(parseErr.error.code, -32700);
+const nullReq = await sendRawExpectNull('null');
+assert.equal(nullReq.error.code, -32600);
+
 const badMethod = await call('nonexistent/method');
 assert.equal(badMethod.error.code, -32601);
 
@@ -108,6 +138,15 @@ assert.equal(badBars.error.code, -32602);
 const badHex = await call('tools/call', { name: 'tcs_inspect_token', arguments: { token_hex: 'not-hex!!' } });
 assert.equal(badHex.error.code, -32602);
 
+const badFactor = await call('tools/call', { name: 'tcs_aggregate_timeframe', arguments: { bars, factor: 0 } });
+assert.equal(badFactor.error.code, -32602);
+
+const badTier = await call('tools/call', { name: 'tcs_decode_tokens', arguments: { tokens: enc.tokens, anchor: enc.anchor, tier: 9 } });
+assert.equal(badTier.error.code, -32602);
+
+const badBt = await call('tools/call', { name: 'tcs_backtest_matrix', arguments: { bars: [bars[0]], num_strats: 4 } });
+assert.equal(badBt.error.code, -32602);
+
 proc.stdin.end();
 proc.kill();
-console.log(`MCP E2E OK | 8/8 tools · 2/2 resources · 2/2 prompts · error codes verified | T2 RMSE=${bench.results[1].rmse_bps} bps vs BSQ=${bench.results[2].rmse_bps} bps`);
+console.log(`MCP E2E OK | 8/8 tools · 2/2 resources · 2/2 prompts · JSON-RPC -32700/-32600/-32601/-32602/-32002 verified | T2 RMSE=${bench.results[1].rmse_bps} bps vs BSQ proxy=${bench.results[2].rmse_bps} bps`);

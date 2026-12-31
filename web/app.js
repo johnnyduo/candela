@@ -164,7 +164,7 @@ async function initWasm() {
     byteLength = bytes.byteLength;
     instantiated = await WebAssembly.instantiate(bytes, {});
   }
-  document.getElementById('kpi-wasm-size').textContent = `${(byteLength / 1024).toFixed(1)} KB binary`;
+  document.getElementById('kpi-wasm-size').textContent = `${(byteLength / 1024).toFixed(1)} KiB binary`;
   const { instance } = instantiated;
   const ex = instance.exports;
   const alloc = (len) => ex.wasm_alloc(len, 8);

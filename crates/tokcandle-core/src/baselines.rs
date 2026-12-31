@@ -78,9 +78,9 @@ pub fn competitor_roundtrip(candles: &[Candle], kind: CompetitorKind, window: us
     }
 }
 
-/// Amazon Chronos-style mean-absolute scaling + independent uniform scalar binning.
-/// Scaling by mean(|x|) (non-centered) causes coarse bins on high-price-level assets
-/// and independent channel quantization permits OHLC arbitrage violations.
+/// Mean-absolute scaling + independent uniform scalar binning (Chronos-style proxy).
+/// Scaling by mean(|x|) (non-centered) yields coarse bins on high-price-level assets;
+/// sharing one `scale_p` across O/H/L/C keeps quantization monotone (0% arbitrage violations).
 pub fn chronos_bin_roundtrip(candles: &[Candle], num_bins: usize, bound: f64, window: usize) -> Vec<Candle> {
     let n = candles.len();
     if n == 0 {
@@ -93,7 +93,7 @@ pub fn chronos_bin_roundtrip(candles: &[Candle], num_bins: usize, bound: f64, wi
 
     for i in 0..n {
         let start = i.saturating_sub(w - 1);
-        let end = (i + 1).max(4).min(n);
+        let end = i + 1;
         let cnt = (end - start).max(1) as f64;
 
         let mut mean_abs_p = 0.0;
@@ -126,8 +126,9 @@ pub fn chronos_bin_roundtrip(candles: &[Candle], num_bins: usize, bound: f64, wi
     out
 }
 
-/// Finite Scalar Quantization (Mentzer et al., ICLR 2024):
-/// z-score normalize -> `tanh` bounding onto discrete grid `[8, 5, 5, 5]` (1,000 levels total).
+/// Finite Scalar Quantization proxy (Mentzer et al., ICLR 2024):
+/// strictly causal rolling z-score -> `tanh` bounding onto uniform cell centers
+/// with levels `[8, 5, 5, 5]` (1,000 discrete states, singularity-free inverse).
 pub fn fsq_roundtrip(candles: &[Candle], window: usize) -> Vec<Candle> {
     let n = candles.len();
     if n == 0 {
@@ -139,7 +140,7 @@ pub fn fsq_roundtrip(candles: &[Candle], window: usize) -> Vec<Candle> {
 
     for i in 0..n {
         let start = i.saturating_sub(w - 1);
-        let end = (i + 1).max(4).min(n);
+        let end = i + 1;
         let cnt = (end - start).max(1) as f64;
         let mut mean = [0.0f64; 4];
         for c in &candles[start..end] {
@@ -170,11 +171,11 @@ pub fn fsq_roundtrip(candles: &[Candle], window: usize) -> Vec<Candle> {
         let mut rec = [0.0f64; 4];
         for k in 0..4 {
             let z = ((vals[k] - mean[k]) / std[k]).clamp(-6.0, 6.0);
-            let half_l = (levels[k] - 1.0) * 0.5;
-            // FSQ bounding: tanh(z / 2) scaled to half-width
-            let bounded = (z * 0.5).tanh() * half_l;
-            let q = bounded.round().clamp(-half_l, half_l);
-            let t_hat = (q / (half_l + 1e-6)).clamp(-0.9999, 0.9999);
+            let l = levels[k];
+            // Map tanh(z / 2) in (-1, 1) onto L uniform cell centers (all 8/5/5/5 levels reachable, no boundary singularity)
+            let t = (z * 0.5).tanh();
+            let idx = ((t + 1.0) * 0.5 * l).floor().clamp(0.0, l - 1.0);
+            let t_hat = (2.0 * idx + 1.0 - l) / l;
             let z_hat = 2.0 * t_hat.atanh();
             rec[k] = (z_hat * std[k] + mean[k]).max(1e-12);
         }
@@ -183,8 +184,8 @@ pub fn fsq_roundtrip(candles: &[Candle], window: usize) -> Vec<Candle> {
     out
 }
 
-/// TimesFM / Moirai / PatchTST-style RevIN instance normalization + 8-bit uniform
-/// quantization of low-rank linear patch reconstruction (patch_len = 16).
+/// RevIN instance normalization + 8-bit uniform scalar quantization per 16-bar chunk
+/// (non-causal within each chunk; volume/amount passed through unquantized).
 pub fn patch_revin_roundtrip(candles: &[Candle], patch_len: usize, window: usize) -> Vec<Candle> {
     let n = candles.len();
     if n == 0 {

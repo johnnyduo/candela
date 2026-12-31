@@ -41,10 +41,13 @@ const (
 type CompetitorKind uint8
 
 const (
-	CompetitorKronosBSQ   CompetitorKind = 0
-	CompetitorChronosBin  CompetitorKind = 1
-	CompetitorFSQ         CompetitorKind = 2
-	CompetitorPatchRevIN  CompetitorKind = 3
+	CompetitorKronosBSQ         CompetitorKind = 0
+	CompetitorChronosBin        CompetitorKind = 1
+	CompetitorFSQ               CompetitorKind = 2
+	CompetitorPatchRevIN        CompetitorKind = 3
+	CompetitorKronosBSQRepaired CompetitorKind = 4
+	CompetitorKitLogRatio       CompetitorKind = 5
+	CompetitorLinearCanon64     CompetitorKind = 6
 )
 
 // Anchor stores the initial causal state required to decode a token stream.
@@ -140,7 +143,22 @@ func ConvertChart(ohlcv []float64, chartType ChartType, param float64) ([]float6
 	}
 	produced := int(rc)
 	if produced > capBars {
-		produced = capBars
+		out = make([]float64, produced*6)
+		rc2 := C.tcs_convert_chart(
+			(*C.double)(unsafe.Pointer(&ohlcv[0])),
+			C.size_t(n),
+			C.uint8_t(chartType),
+			C.double(param),
+			(*C.double)(unsafe.Pointer(&out[0])),
+			C.size_t(produced),
+		)
+		if rc2 < 0 {
+			return nil, errors.New("tcs_convert_chart retry failed")
+		}
+		produced = int(rc2)
+		if produced > len(out)/6 {
+			produced = len(out) / 6
+		}
 	}
 	return out[:produced*6], nil
 }
@@ -170,10 +188,10 @@ func AggregateMonoid(ohlcv []float64, factor int) ([]float64, error) {
 	return out[:produced*6], nil
 }
 
-// CompetitorRoundtrip executes one of the 4 reference competitor tokenizer round-trips.
+// CompetitorRoundtrip executes one of the 7 reference competitor or ablation proxy round-trips.
 func CompetitorRoundtrip(ohlcv []float64, kind CompetitorKind, window int) ([]float64, error) {
-	if len(ohlcv) == 0 || len(ohlcv)%6 != 0 {
-		return nil, errors.New("ohlcv length must be a positive multiple of 6")
+	if len(ohlcv) == 0 || len(ohlcv)%6 != 0 || window <= 0 {
+		return nil, errors.New("ohlcv length must be a positive multiple of 6 and window > 0")
 	}
 	n := len(ohlcv) / 6
 	out := make([]float64, n*6)

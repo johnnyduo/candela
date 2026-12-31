@@ -23,17 +23,26 @@ int main(void) {
 
     uint16_t t0[4];
     uint32_t t1[4], t2[4];
-    tcs_extract_tiers(tokens, 4, t0, t1, t2);
+    if (tcs_extract_tiers(tokens, 4, t0, t1, t2) != 4) {
+        fprintf(stderr, "extract_tiers failed\n");
+        return 1;
+    }
     for (int i = 0; i < 4; ++i) {
         printf("bar[%d] token=0x%016llx  T0=0x%03x  T1=0x%05x  T2=0x%08x\n",
                i, (unsigned long long)tokens[i], t0[i], t1[i], t2[i]);
     }
 
     double recon[4 * 6];
-    tcs_decode_ohlcv(tokens, 4, anchor[0], anchor[1], anchor[2], 60.0, TCS_TIER_T2, recon);
+    if (tcs_decode_ohlcv(tokens, 4, anchor[0], anchor[1], anchor[2], 60.0, TCS_TIER_T2, recon) != 4) {
+        fprintf(stderr, "decode failed\n");
+        return 1;
+    }
 
     double rep[8];
-    tcs_evaluate_fidelity(raw, recon, 4, rep);
+    if (tcs_evaluate_fidelity(raw, recon, 4, rep) != 0) {
+        fprintf(stderr, "evaluate_fidelity failed\n");
+        return 1;
+    }
     printf("T2 Fidelity: RMSE=%.4f bps, MAE=%.4f bps, ArbViol=%.4f%%\n",
            rep[0], rep[1], rep[7] * 100.0);
 

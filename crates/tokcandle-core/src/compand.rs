@@ -41,7 +41,13 @@ pub fn asinh_inv_unsigned(z: f64, alpha: f64, max_val: f64) -> f64 {
 /// Uses `L = 2^bits - 2` (even) so `q = L / 2` maps to **exact** `z = 0.0`.
 #[inline]
 pub fn quantize_signed(z: f64, bits: u32) -> u32 {
+    if bits < 2 || bits >= 32 {
+        return 0;
+    }
     let levels = (1u32 << bits) - 2;
+    if !z.is_finite() {
+        return levels / 2;
+    }
     let t = (z.clamp(-1.0, 1.0) + 1.0) * 0.5 * (levels as f64);
     (t.round() as i64).clamp(0, levels as i64) as u32
 }
@@ -49,6 +55,9 @@ pub fn quantize_signed(z: f64, bits: u32) -> u32 {
 /// Dequantize a signed integer `q in [0, 2^bits - 2]` back to `[-1, 1]`.
 #[inline]
 pub fn dequantize_signed(q: u32, bits: u32) -> f64 {
+    if bits < 2 || bits >= 32 {
+        return 0.0;
+    }
     let levels = (1u32 << bits) - 2;
     let qc = q.min(levels);
     2.0 * (qc as f64) / (levels as f64) - 1.0
@@ -58,6 +67,12 @@ pub fn dequantize_signed(q: u32, bits: u32) -> f64 {
 /// Uses `L = 2^bits - 1` so `q = 0` maps to **exact** `z = 0.0`.
 #[inline]
 pub fn quantize_unsigned(z: f64, bits: u32) -> u32 {
+    if bits == 0 || bits >= 32 {
+        return 0;
+    }
+    if !z.is_finite() {
+        return 0;
+    }
     let levels = (1u32 << bits) - 1;
     let t = z.clamp(0.0, 1.0) * (levels as f64);
     (t.round() as i64).clamp(0, levels as i64) as u32
@@ -66,6 +81,9 @@ pub fn quantize_unsigned(z: f64, bits: u32) -> u32 {
 /// Dequantize an unsigned integer `q in [0, 2^bits - 1]` back to `[0, 1]`.
 #[inline]
 pub fn dequantize_unsigned(q: u32, bits: u32) -> f64 {
+    if bits == 0 || bits >= 32 {
+        return 0.0;
+    }
     let levels = (1u32 << bits) - 1;
     let qc = q.min(levels);
     (qc as f64) / (levels as f64)

@@ -112,19 +112,19 @@ pub fn convert_chart(bars: &[Candle], chart_type: ChartType, param: f64) -> Vec<
             to_point_and_figure(bars, box_size, 3)
         }
         ChartType::VolumeBar => {
-            let target = if param > 0.0 {
+            let target = if param.is_finite() && param > 0.0 {
                 param
             } else {
-                let total: f64 = bars.iter().map(|b| b.volume.max(0.0)).sum();
+                let total: f64 = bars.iter().map(|b| b.sanitize().volume).sum();
                 (total / (bars.len() as f64 / 4.0).max(1.0)).max(1.0)
             };
             to_volume_bars(bars, target)
         }
         ChartType::DollarBar => {
-            let target = if param > 0.0 {
+            let target = if param.is_finite() && param > 0.0 {
                 param
             } else {
-                let total: f64 = bars.iter().map(|b| b.amount.max(0.0)).sum();
+                let total: f64 = bars.iter().map(|b| b.sanitize().amount).sum();
                 (total / (bars.len() as f64 / 4.0).max(1.0)).max(1.0)
             };
             to_dollar_bars(bars, target)
@@ -188,6 +188,10 @@ pub fn to_heikin_ashi(bars: &[Candle]) -> Vec<Candle> {
 
 /// Renko brick generator with exact accumulated volume, amount, and duration.
 pub fn to_renko(bars: &[Candle], brick_size: f64) -> Vec<Candle> {
+    if bars.is_empty() {
+        return Vec::new();
+    }
+    let brick_size = if brick_size.is_finite() && brick_size > 0.0 { brick_size } else { 1e-4 };
     let mut out = Vec::new();
     let first = bars[0].sanitize();
     let mut anchor = first.close;
@@ -228,8 +232,12 @@ pub fn to_renko(bars: &[Candle], brick_size: f64) -> Vec<Candle> {
     out
 }
 
-/// Range bars where each completed bar spans at most `range_size`.
+/// Range bars where each completed bar spans at least `range_size`.
 pub fn to_range_bars(bars: &[Candle], range_size: f64) -> Vec<Candle> {
+    if bars.is_empty() {
+        return Vec::new();
+    }
+    let range_size = if range_size.is_finite() && range_size > 0.0 { range_size } else { 1e-4 };
     let mut out = Vec::new();
     let first = bars[0].sanitize();
     let mut open = first.open;
@@ -267,6 +275,10 @@ pub fn to_range_bars(bars: &[Candle], range_size: f64) -> Vec<Candle> {
 /// Kagi swing-line chart encoded as arbitrage-free directional bars.
 /// `reversal_log`: log-price reversal threshold (e.g., 0.015 for ~1.5%).
 pub fn to_kagi(bars: &[Candle], reversal_log: f64) -> Vec<Candle> {
+    if bars.is_empty() {
+        return Vec::new();
+    }
+    let reversal_log = if reversal_log.is_finite() && reversal_log > 0.0 { reversal_log } else { 0.015 };
     let mut out = Vec::new();
     let first = bars[0].sanitize();
     let mut dir = 0i8; // +1 yang (up), -1 yin (down)
@@ -318,12 +330,16 @@ pub fn to_kagi(bars: &[Candle], reversal_log: f64) -> Vec<Candle> {
     }
     let high = line_open.max(extreme);
     let low = line_open.min(extreme);
-    out.push(Candle::with_meta(line_open, high, low, extreme, vol, amt, dur, dir as f64));
+    out.push(Candle::with_meta(line_open, high, low, extreme, vol, amt, dur.max(1.0), dir as f64));
     out
 }
 
 /// Point & Figure columns (X = up, O = down) with `reversal_boxes` reversal criterion.
 pub fn to_point_and_figure(bars: &[Candle], box_size: f64, reversal_boxes: usize) -> Vec<Candle> {
+    if bars.is_empty() {
+        return Vec::new();
+    }
+    let box_size = if box_size.is_finite() && box_size > 0.0 { box_size } else { 1e-4 };
     let mut out = Vec::new();
     let rev = (reversal_boxes.max(1) as f64) * box_size;
     let first = bars[0].sanitize();
@@ -381,7 +397,7 @@ pub fn to_point_and_figure(bars: &[Candle], box_size: f64, reversal_boxes: usize
     }
     let co = col_open.max(1e-12);
     let ce = col_ext.max(1e-12);
-    out.push(Candle::with_meta(co, co.max(ce), co.min(ce), ce, vol, amt, dur, dir as f64));
+    out.push(Candle::with_meta(co, co.max(ce), co.min(ce), ce, vol, amt, dur.max(1.0), dir as f64));
     out
 }
 
@@ -397,6 +413,10 @@ pub fn to_dollar_bars(bars: &[Candle], target_amount: f64) -> Vec<Candle> {
 
 /// Fixed-count Tick Bars.
 pub fn to_tick_bars(bars: &[Candle], count: usize) -> Vec<Candle> {
+    if bars.is_empty() {
+        return Vec::new();
+    }
+    let count = count.max(1);
     let mut out = Vec::with_capacity((bars.len() + count - 1) / count);
     for chunk in bars.chunks(count) {
         let first = chunk[0].sanitize();
@@ -498,6 +518,9 @@ fn aggregate_bars<F: Fn(&Candle) -> f64>(bars: &[Candle], threshold: f64, metric
 
 /// N-Line Break reversal chart (default: 3-Line Break).
 pub fn to_line_break(bars: &[Candle], num_lines: usize) -> Vec<Candle> {
+    if bars.is_empty() {
+        return Vec::new();
+    }
     let n_lb = num_lines.max(1);
     let mut out: Vec<Candle> = Vec::new();
     let first = bars[0].sanitize();
@@ -553,12 +576,14 @@ pub fn to_line_break(bars: &[Candle], num_lines: usize) -> Vec<Candle> {
     out
 }
 
-/// López de Prado-inspired Volume Imbalance Bars (causal EWMA signed imbalance threshold).
+/// López de Prado-inspired Volume Imbalance Bars (strictly causal per-bar EWMA signed imbalance threshold).
 pub fn to_imbalance_bars(bars: &[Candle], multiplier: f64) -> Vec<Candle> {
+    if bars.is_empty() {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    let mult = multiplier.max(0.5);
-    let mut ewma_vol = bars.iter().take(32).map(|b| b.volume.max(1.0)).sum::<f64>()
-        / (bars.len().min(32).max(1) as f64);
+    let mult = if multiplier.is_finite() { multiplier.max(0.5) } else { 3.5 };
+    let mut ewma_vol = bars[0].sanitize().volume.max(1.0);
     let mut theta = 0.0f64;
     let mut open = 0.0;
     let mut high = 0.0;
@@ -586,13 +611,14 @@ pub fn to_imbalance_bars(bars: &[Candle], multiplier: f64) -> Vec<Candle> {
         cnt += 1;
 
         let sign = if b.close >= b.open { 1.0 } else { -1.0 };
-        let signed_v = sign * b.volume.max(1.0);
-        theta += signed_v;
+        let bar_v = b.volume.max(1.0);
+        theta += sign * bar_v;
         let threshold = (ewma_vol * mult).max(1.0);
+        // Causal per-input-bar EWMA volume update (prevents runaway threshold blowup)
+        ewma_vol = 0.9 * ewma_vol + 0.1 * bar_v;
         if theta.abs() >= threshold {
             let ofi = (theta / vol.max(1.0)).clamp(-1.0, 1.0);
             out.push(Candle::with_meta(open, high, low, close, vol, amt, dur, ofi));
-            ewma_vol = 0.9 * ewma_vol + 0.1 * vol.max(1.0);
             theta = 0.0;
             vol = 0.0;
             amt = 0.0;

@@ -690,4 +690,90 @@ mod tests {
         assert!(em_t2.sqnr_db > 40.0);
         assert!(em_t2.log_ret_corr > 0.9999);
     }
+
+    #[test]
+    fn blind_referee_adversarial_counterexamples() {
+        // 1. Theorem 7 SPD counterexample: 2 identical alternating assets (delta = 0, S rank 1)
+        let mut alt = Vec::with_capacity(100);
+        let mut p = 100.0;
+        for k in 0..100 {
+            let next = if k % 2 == 0 { p * 1.1 } else { p / 1.1 };
+            alt.push(Candle::new(p, p.max(next), p.min(next), next, 100.0));
+            p = next;
+        }
+        let cov = ledoit_wolf_cov(&[alt.clone(), alt.clone()]);
+        // Verify exact L L^T == cov and strict SPD (both diagonal Cholesky entries > 0)
+        assert!(cov.cholesky[0] > 0.0 && cov.cholesky[3] > 0.0);
+        for i in 0..2 {
+            for j in 0..2 {
+                let mut dot = 0.0;
+                for k in 0..=i.min(j) {
+                    dot += cov.cholesky[i * 2 + k] * cov.cholesky[j * 2 + k];
+                }
+                assert!((dot - cov.cov[i * 2 + j]).abs() < 1e-11, "Cholesky L L^T mismatch at ({i},{j})");
+            }
+        }
+
+        // 2. Theorem 6 monoid associativity on ALL fields including psi when V < 1.0
+        let mk_elem = |b_ret: f64, psi: f64, vol: f64| CanonicalElem {
+            bar: CanonicalBar { g: 0.0, b: b_ret, u: 0.02, d: 0.02, dv: 0.0, psi, dt_log: 0.0, ofi: 0.25 },
+            volume: vol,
+            amount: vol * 100.0,
+            duration_secs: 60.0,
+            ofi_num: 0.25 * vol.max(1.0),
+            ofi_den: vol.max(1.0),
+            is_identity: false,
+        };
+        let ea = mk_elem(0.1, 0.0, 0.5);
+        let eb = mk_elem(-0.1, 0.5, 0.5);
+        let ec = mk_elem(0.1, 1.0, 1.0);
+        let lhs = compose_elem(&compose_elem(&ea, &eb), &ec);
+        let rhs = compose_elem(&ea, &compose_elem(&eb, &ec));
+        assert!((lhs.bar.g - rhs.bar.g).abs() < 1e-12);
+        assert!((lhs.bar.b - rhs.bar.b).abs() < 1e-12);
+        assert!((lhs.bar.u - rhs.bar.u).abs() < 1e-12);
+        assert!((lhs.bar.d - rhs.bar.d).abs() < 1e-12);
+        assert!((lhs.bar.psi - rhs.bar.psi).abs() < 1e-12, "psi must be strictly associative for V<1");
+        assert_eq!(compose_elem(&CanonicalElem::identity(), &ea), ea);
+        assert_eq!(compose_elem(&ea, &CanonicalElem::identity()), ea);
+
+        // 3. NaN poisoning guards in CausalState, quantize_signed, and kbin checkpoints
+        let st_nan = CausalState::new(f64::NAN, f64::NAN, f64::NAN);
+        assert!(st_nan.log_close.is_finite() && st_nan.sigma.is_finite() && st_nan.log_vol.is_finite());
+        assert_eq!(compand::quantize_signed(f64::NAN, 12), ((1u32 << 12) - 2) / 2);
+        assert_eq!(compand::quantize_unsigned(f64::NAN, 10), 0);
+        let mut kb = encode_kbin(&alt, ChartType::Ohlcv, SIGMA_INIT, 60.0, 32, false);
+        // Corrupt first checkpoint sigma (header=56, bar_index+pad=8, log_close=8 -> offset 72)
+        kb[72..80].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert!(deserialize_kbin(&kb).is_err());
+
+        // 4. Empty-slice safety on every public chart converter & tick_bars(0)
+        assert!(charts::to_renko(&[], 1.0).is_empty());
+        assert!(charts::to_range_bars(&[], 1.0).is_empty());
+        assert!(charts::to_kagi(&[], 0.01).is_empty());
+        assert!(charts::to_point_and_figure(&[], 1.0, 3).is_empty());
+        assert!(to_line_break(&[], 3).is_empty());
+        assert!(to_imbalance_bars(&[], 3.5).is_empty());
+        assert!(charts::to_tick_bars(&[], 0).is_empty());
+        assert!(!charts::to_tick_bars(&alt, 0).is_empty());
+
+        // 5. Imbalance bars no longer suffer runaway threshold blowup
+        let synth = generate_regime(2000, MarketRegime::HestonMerton, 150.0, 42);
+        let imb = to_imbalance_bars(&synth, 3.5);
+        assert!(imb.len() >= 20, "expected adaptive imbalance bars, got only {}", imb.len());
+        assert!(imb.iter().all(|c| c.is_arbitrage_free()));
+
+        // 6. FSQ proxy has no atanh(0.9999) price-collapse singularity on 2.5-sigma bars
+        let fsq_rec = competitor_roundtrip(&synth, CompetitorKind::Fsq1000, 64);
+        assert!(fsq_rec.iter().all(|c| c.low > 1.0 && c.close > 1.0), "FSQ must not collapse to 1e-12");
+
+        // 7. Backtest sweep reflects transaction costs in Sharpe and matches strategy_equity_curve
+        let spec_zero = StrategySpec { kind: StrategyKind::VolScaledTrend, fast_window: 5, slow_window: 25, threshold: 1.0, cost_bps: 0.0 };
+        let spec_cost = StrategySpec { cost_bps: 25.0, ..spec_zero };
+        let m0 = run_backtest_sweep(&synth, &[spec_zero], 252.0)[0];
+        let m25 = run_backtest_sweep(&synth, &[spec_cost], 252.0)[0];
+        assert!(m25.sharpe < m0.sharpe, "transaction costs must reduce net Sharpe");
+        let curve = strategy_equity_curve(&synth, spec_cost);
+        assert!((curve[curve.len() - 1] - m25.final_equity).abs() < 1e-12, "equity curve must match sweep final_equity");
+    }
 }

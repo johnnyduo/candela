@@ -129,7 +129,7 @@ fn fit_har_rv(vars: &[f64], bodies: &[f64]) -> HarRvModel {
     let mut ys = Vec::with_capacity(n);
     let mut xs = Vec::with_capacity(n);
 
-    for t in 22..(n - 1) {
+    for t in 21..(n - 1) {
         let lv_d = log_v[t];
         let lv_w = log_v[t - 4..=t].iter().sum::<f64>() / 5.0;
         let lv_m = log_v[t - 21..=t].iter().sum::<f64>() / 22.0;
@@ -151,16 +151,27 @@ fn fit_har_rv(vars: &[f64], bodies: &[f64]) -> HarRvModel {
         xtx[i][i] += 2.0;
     }
     let mut beta = solve_spd_5x5(xtx, xty);
-    // Clamp persistence sum so multi-step variance never explodes
-    let psum = beta[1].max(0.0) + beta[2].max(0.0) + beta[3].max(0.0);
+    let nf = ys.len().max(1) as f64;
+    let mean_y = ys.iter().sum::<f64>() / nf;
+
+    // Bound L1 persistence sum so multi-step variance never explodes, and recalibrate intercept
+    let psum = beta[1].abs() + beta[2].abs() + beta[3].abs();
     if psum > 0.96 {
         let scale = 0.96 / psum;
-        beta[1] = beta[1].max(0.0) * scale;
-        beta[2] = beta[2].max(0.0) * scale;
-        beta[3] = beta[3].max(0.0) * scale;
+        beta[1] *= scale;
+        beta[2] *= scale;
+        beta[3] *= scale;
+        let mut mean_x = [0.0f64; 5];
+        for x in &xs {
+            for k in 1..5 {
+                mean_x[k] += x[k];
+            }
+        }
+        for k in 1..5 {
+            mean_x[k] /= nf;
+        }
+        beta[0] = mean_y - (1..5).map(|k| beta[k] * mean_x[k]).sum::<f64>();
     }
-
-    let mean_y = ys.iter().sum::<f64>() / ys.len().max(1) as f64;
     let mut ss_res = 0.0;
     let mut ss_tot = 0.0;
     for (x, &y) in xs.iter().zip(ys.iter()) {
@@ -301,21 +312,21 @@ pub fn forecast_mc(
         .map(|v| v.max(1e-10).ln())
         .collect();
     hist_lv.reverse();
-    let mut last_neg = *raw_bodies.last().unwrap_or(&0.0) < 0.0;
+    let last_neg = *raw_bodies.last().unwrap_or(&0.0) < 0.0;
+    let p_neg = raw_bodies.iter().filter(|&&b| b < 0.0).count() as f64 / raw_bodies.len().max(1) as f64;
     for t in 0..h {
         let m = hist_lv.len();
         let lv_d = hist_lv[m - 1];
         let lv_w = hist_lv[m.saturating_sub(5)..].iter().sum::<f64>() / m.min(5) as f64;
         let lv_m = hist_lv[m.saturating_sub(22)..].iter().sum::<f64>() / m.min(22) as f64;
-        let lev = if last_neg { 1.0 } else { 0.0 };
+        let lev = if t == 0 { if last_neg { 1.0 } else { 0.0 } } else { p_neg };
         let pred_lv = (har.beta[0] + har.beta[1] * lv_d + har.beta[2] * lv_w + har.beta[3] * lv_m + har.beta[4] * lev)
-            .clamp(-18.0, -2.0);
+            .clamp(-22.0, -1.4);
         har_sigma_path[t] = pred_lv.exp().sqrt().clamp(1e-5, 0.5);
         hist_lv.push(pred_lv);
         if hist_lv.len() > 22 {
             hist_lv.remove(0);
         }
-        last_neg = false;
     }
 
     let mut ctx2_next: Vec<Vec<u8>> = vec![Vec::new(); NUM_STATES * NUM_STATES];

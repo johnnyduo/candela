@@ -57,6 +57,8 @@ pub fn serialize_kbin(stream: &EncodedStream, chart_type: ChartType) -> Vec<u8> 
 
     let n = stream.tokens.len();
     let ncp = stream.checkpoints.len();
+    let n_u32 = u32::try_from(n).expect("token stream exceeds u32::MAX");
+    let ncp_u32 = u32::try_from(ncp).expect("checkpoint count exceeds u32::MAX");
     let res_bytes = if stream.residuals.is_some() { n * 64 } else { 0 };
     let mut buf = Vec::with_capacity(KBIN_HEADER_LEN + ncp * 32 + n * 8 + res_bytes);
 
@@ -64,13 +66,13 @@ pub fn serialize_kbin(stream: &EncodedStream, chart_type: ChartType) -> Vec<u8> 
     buf.push(KBIN_VERSION);
     buf.push(chart_type as u8);
     buf.extend_from_slice(&flags.to_le_bytes());
-    buf.extend_from_slice(&(n as u32).to_le_bytes());
+    buf.extend_from_slice(&n_u32.to_le_bytes());
     buf.extend_from_slice(&stream.checkpoint_interval.to_le_bytes());
     buf.extend_from_slice(&stream.anchor_close.to_le_bytes());
     buf.extend_from_slice(&stream.anchor_sigma.to_le_bytes());
     buf.extend_from_slice(&stream.anchor_volume.to_le_bytes());
     buf.extend_from_slice(&stream.dt_ref.to_le_bytes());
-    buf.extend_from_slice(&(ncp as u32).to_le_bytes());
+    buf.extend_from_slice(&ncp_u32.to_le_bytes());
     buf.extend_from_slice(&0u32.to_le_bytes());
 
     for cp in &stream.checkpoints {
@@ -111,6 +113,9 @@ pub fn deserialize_kbin(bytes: &[u8]) -> Result<(ChartType, EncodedStream), &'st
     if bytes[4] != KBIN_VERSION {
         return Err("unsupported kbin version");
     }
+    if bytes[5] > 11 {
+        return Err("invalid kbin chart type");
+    }
     let chart_type = ChartType::from_u8(bytes[5]);
     let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
     let count = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
@@ -145,6 +150,9 @@ pub fn deserialize_kbin(bytes: &[u8]) -> Result<(ChartType, EncodedStream), &'st
         let log_close = read_f64(bytes, off + 8);
         let sigma = read_f64(bytes, off + 16);
         let log_vol = read_f64(bytes, off + 24);
+        if !(log_close.is_finite() && sigma.is_finite() && sigma > 0.0 && log_vol.is_finite()) {
+            return Err("invalid kbin checkpoint metadata");
+        }
         checkpoints.push(AnchorCheckpoint {
             bar_index,
             log_close,

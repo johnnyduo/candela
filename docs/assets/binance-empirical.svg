@@ -1,34 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 850 400" font-family="ui-sans-serif, system-ui, sans-serif">
-<rect width="850" height="400" fill="#ffffff" rx="8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 424" font-family="ui-sans-serif, system-ui, sans-serif">
+<rect width="880" height="424" fill="#ffffff" rx="8"/>
 <text x="20" y="28" font-size="14" font-weight="700" fill="#0f172a">Real Binance BTCUSDT 1d (1,000 Bars) — Log RMSE (bps) &amp; Backtest Rank ρ</text>
-<text x="210" y="68" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">TCS-1 T2 (64b)</text>
-<rect x="220" y="55" width="11.9" height="20" fill="#1d4ed8" rx="4"/>
-<text x="239.9" y="69" font-size="10" font-weight="600" fill="#0f172a">0.72 bps | arb 0.0% | ρ=1.000</text>
-<text x="210" y="101" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">Linear Canon. ±5σ (64b)</text>
-<rect x="220" y="88" width="58.6" height="20" fill="#0284c7" rx="4"/>
-<text x="286.6" y="102" font-size="10" font-weight="600" fill="#0f172a">2.89 bps | arb 0.0% | ρ=1.000</text>
-<text x="210" y="134" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">RevIN-8b Proxy (32b)</text>
-<rect x="220" y="121" width="59.8" height="20" fill="#7c3aed" rx="4"/>
-<text x="287.8" y="135" font-size="10" font-weight="600" fill="#0f172a">3.00 bps | arb 1.5% | ρ=0.999</text>
-<text x="210" y="167" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">5D Log-Ratio Proxy (40b)</text>
-<rect x="220" y="154" width="78.3" height="20" fill="#0f766e" rx="4"/>
-<text x="306.3" y="168" font-size="10" font-weight="600" fill="#0f172a">5.21 bps | arb 0.0% | ρ=0.997</text>
-<text x="210" y="200" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">TCS-1 T0+T1 (32b)</text>
-<rect x="220" y="187" width="115.1" height="20" fill="#2563eb" rx="4"/>
-<text x="343.1" y="201" font-size="10" font-weight="600" fill="#0f172a">15.66 bps | arb 0.0% | ρ=0.996</text>
-<text x="210" y="233" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">Mean-Scaled Bin Proxy (48b)</text>
-<rect x="220" y="220" width="125.9" height="20" fill="#d97706" rx="4"/>
-<text x="353.9" y="234" font-size="10" font-weight="600" fill="#0f172a">21.62 bps | arb 0.0% | ρ=0.988</text>
-<text x="210" y="266" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">BSQ-20b Proxy+Repair (20b)</text>
-<rect x="220" y="253" width="211.5" height="20" fill="#b91c1c" rx="4"/>
-<text x="439.5" y="267" font-size="10" font-weight="600" fill="#0f172a">279.88 bps | arb 0.0% | ρ=0.555</text>
-<text x="210" y="299" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">BSQ-20b Proxy (20b)</text>
-<rect x="220" y="286" width="215.3" height="20" fill="#dc2626" rx="4"/>
-<text x="443.3" y="300" font-size="10" font-weight="600" fill="#0f172a">313.56 bps | arb 49.7% | ρ=0.555</text>
-<text x="210" y="332" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">TCS-1 T0 (12b)</text>
-<rect x="220" y="319" width="220.0" height="20" fill="#64748b" rx="4"/>
-<text x="448.0" y="333" font-size="10" font-weight="600" fill="#0f172a">360.40 bps | arb 0.0% | ρ=-0.525</text>
-<text x="210" y="365" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">FSQ [8,5,5,5] Proxy (10b)</text>
-<rect x="220" y="352" width="370.9" height="20" fill="#7f1d1d" rx="4"/>
-<text x="598.9" y="366" font-size="10" font-weight="600" fill="#0f172a">32899.17 bps | arb 63.2% | ρ=-0.735</text>
+<line x1="239.0" y1="46" x2="239.0" y2="376" stroke="#e2e8f0" stroke-width="1"/>
+<text x="239.0" y="392" font-size="10" fill="#64748b" text-anchor="middle">0.1</text>
+<line x1="332.0" y1="46" x2="332.0" y2="376" stroke="#e2e8f0" stroke-width="1"/>
+<text x="332.0" y="392" font-size="10" fill="#64748b" text-anchor="middle">1</text>
+<line x1="425.0" y1="46" x2="425.0" y2="376" stroke="#e2e8f0" stroke-width="1"/>
+<text x="425.0" y="392" font-size="10" fill="#64748b" text-anchor="middle">10</text>
+<line x1="518.0" y1="46" x2="518.0" y2="376" stroke="#e2e8f0" stroke-width="1"/>
+<text x="518.0" y="392" font-size="10" fill="#64748b" text-anchor="middle">100</text>
+<line x1="611.0" y1="46" x2="611.0" y2="376" stroke="#e2e8f0" stroke-width="1"/>
+<text x="611.0" y="392" font-size="10" fill="#64748b" text-anchor="middle">1,000</text>
+<text x="425.0" y="410" font-size="11" fill="#334155" text-anchor="middle">Reconstruction RMSE (bps, logarithmic scale)</text>
+<text x="215" y="68" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">TCS-1 T2 (64b)</text>
+<rect x="225" y="55" width="93.5" height="20" fill="#1d4ed8" rx="4"/>
+<text x="326.5" y="69" font-size="10" font-weight="600" fill="#0f172a">0.72 bps | arb 0.0% | ρ=0.9997</text>
+<text x="215" y="100" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">Linear Canon. ±5σ (64b)</text>
+<rect x="225" y="87" width="149.9" height="20" fill="#0284c7" rx="4"/>
+<text x="382.9" y="101" font-size="10" font-weight="600" fill="#0f172a">2.89 bps | arb 0.0% | ρ=0.9996</text>
+<text x="215" y="132" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">RevIN-8b Proxy (32b)</text>
+<rect x="225" y="119" width="151.3" height="20" fill="#7c3aed" rx="4"/>
+<text x="384.3" y="133" font-size="10" font-weight="600" fill="#0f172a">3.00 bps | arb 1.5% | ρ=0.9989</text>
+<text x="215" y="164" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">5D Log-Ratio Proxy (40b)</text>
+<rect x="225" y="151" width="173.7" height="20" fill="#0f766e" rx="4"/>
+<text x="406.7" y="165" font-size="10" font-weight="600" fill="#0f172a">5.21 bps | arb 0.0% | ρ=0.9969</text>
+<text x="215" y="196" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">TCS-1 T0+T1 prefix (32b)</text>
+<rect x="225" y="183" width="218.1" height="20" fill="#2563eb" rx="4"/>
+<text x="451.1" y="197" font-size="10" font-weight="600" fill="#0f172a">15.66 bps | arb 0.0% | ρ=0.9957</text>
+<text x="215" y="228" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">Mean-Scaled Bin Proxy (48b)</text>
+<rect x="225" y="215" width="231.2" height="20" fill="#d97706" rx="4"/>
+<text x="464.2" y="229" font-size="10" font-weight="600" fill="#0f172a">21.64 bps | arb 0.0% | ρ=0.9877</text>
+<text x="215" y="260" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">BSQ-20b Proxy+Repair (20b)</text>
+<rect x="225" y="247" width="327.2" height="20" fill="#b91c1c" rx="4"/>
+<text x="560.2" y="261" font-size="10" font-weight="600" fill="#0f172a">232.82 bps | arb 0.0% | ρ=0.4752</text>
+<text x="215" y="292" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">BSQ-20b Proxy (20b)</text>
+<rect x="225" y="279" width="333.0" height="20" fill="#dc2626" rx="4"/>
+<text x="566.0" y="293" font-size="10" font-weight="600" fill="#0f172a">269.07 bps | arb 54.7% | ρ=0.4752</text>
+<text x="215" y="324" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">FSQ [8,5,5,5] Proxy (10b)</text>
+<rect x="225" y="311" width="343.2" height="20" fill="#7f1d1d" rx="4"/>
+<text x="576.2" y="325" font-size="10" font-weight="600" fill="#0f172a">346.34 bps | arb 59.8% | ρ=-0.3547</text>
+<text x="215" y="356" font-size="11" font-weight="600" fill="#1e293b" text-anchor="end">TCS-1 T0 prefix (12b)</text>
+<rect x="225" y="343" width="344.8" height="20" fill="#64748b" rx="4"/>
+<text x="577.8" y="357" font-size="10" font-weight="600" fill="#0f172a">360.40 bps | arb 0.0% | ρ=-0.5271</text>
 </svg>

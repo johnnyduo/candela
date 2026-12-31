@@ -27,11 +27,14 @@ extern "C" {
 #define TCS_TIER_T1 1
 #define TCS_TIER_T2 2
 
-/* Competitor baseline IDs */
-#define TCS_COMP_KRONOS_BSQ   0
-#define TCS_COMP_CHRONOS_BIN  1
-#define TCS_COMP_FSQ          2
-#define TCS_COMP_PATCH_REVIN  3
+/* Competitor and ablation baseline IDs */
+#define TCS_COMP_KRONOS_BSQ          0
+#define TCS_COMP_CHRONOS_BIN         1
+#define TCS_COMP_FSQ                 2
+#define TCS_COMP_PATCH_REVIN         3
+#define TCS_COMP_KRONOS_BSQ_REPAIRED 4
+#define TCS_COMP_KIT_LOGRATIO        5
+#define TCS_COMP_LINEAR_CANON64      6
 
 const uint8_t* tcs_version(void);
 uint32_t tcs_version_code(void);
